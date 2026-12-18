@@ -1,0 +1,13 @@
+{
+  "name": "tomarigi",
+  "private": true,
+  "description": "鳥のモデルをとまり木に乗せて、声つきの短い動画に書き出す道具",
+  "scripts": {
+    "build": "node tools/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "mp4-muxer": "5.2.2",
+    "three": "0.160.0"
+  }
+}
