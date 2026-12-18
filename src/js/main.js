@@ -12,7 +12,7 @@ const FPS = 30;
 const st = {
   v: 2,
   bird: { yaw: 0, lift: 0 },
-  perch: { thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
+  perch: { kind: 'plinth', thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
   bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 12, bright: 1 },
   light: 'morning',
   cam: { yaw: 35, pitch: 8, dist: 5.6, orbit: 0 },
@@ -174,6 +174,8 @@ function seg(id, get, set) {
 sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
 sync.push(seg('light', () => st.light, k => { st.light = k; setLight(k); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
+sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); rebuildPerch(); }));
+document.querySelectorAll('.branchOnly').forEach(e => e.hidden = st.perch.kind !== 'branch');
 sync.push(seg('aspect', () => st.aspect, k => { st.aspect = k; layout(); }));
 
 function rebuildPerch() { buildPerch(st.perch); seatBird(st.bird); setLight(st.light); dirty = true; }
