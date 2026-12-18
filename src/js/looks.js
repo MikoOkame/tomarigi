@@ -100,11 +100,52 @@ const gradMap = new THREE.DataTexture(new Uint8Array([95, 95, 95, 255, 175, 175,
 gradMap.minFilter = gradMap.magFilter = THREE.NearestFilter; gradMap.generateMipmaps = false; gradMap.needsUpdate = true;
 const toonMat = o => new THREE.MeshToonMaterial({ map: o.map, color: o.color.clone(), gradientMap: gradMap, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
 
-/* ---- 金属：メカバード用の仮（材質は N が後で決める）。部屋の映り込み（RoomEnvironment）で光る ---- */
-let env = null;
+/* ---- 金属：音写し（mikookame/otoutsushi）のメカバードと同じ（src/js/04_scene.js の roughTex・envMap、src/js/05_birds.js の makeBird・seamMask）。
+   音写し側を変えたら、ここも合わせる。
+   - MeshStandardMaterial：metalness 0.75、roughness 1 × 粗さの模様（128px の値ノイズ、0.18〜0.55、4×4 で繰り返す）、部屋の映り込み 1.2
+   - 継ぎ目（絵の暗い線、明るさ 110 以下）は金属にせず、粗さも 1（160 以上は金属。絵の明るさから metalnessMap と aoMap を作る）
+   - 音写しは画面全体に ACES のトーンマッピングをかけている。ここでは金属の時だけ同じにする（main.js） ---- */
+const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const smooth = t => t * t * (3 - 2 * t), lerp = (a, b, t) => a + (b - a) * t;
+function valueNoise(N, seed, octaves) {
+  const rnd = mulberry(seed), g = new Float32Array(N * N);
+  for (const [cell, amp] of octaves) {
+    const c = Math.max(1, Math.round(cell)), M = Math.ceil(N / c), v = Array.from({ length: M * M }, rnd);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const fx = x / c, fy = y / c, ix = Math.floor(fx), iy = Math.floor(fy), tx = smooth(fx - ix), ty = smooth(fy - iy), W = (i, j) => v[((iy + j) % M) * M + ((ix + i) % M)];
+      g[y * N + x] += amp * lerp(lerp(W(0, 0), W(1, 0), tx), lerp(W(0, 1), W(1, 1), tx), ty);
+    }
+  }
+  return g;
+}
+let roughTex = null, env = null;
+function metalParts(renderer) {
+  if (!roughTex) {
+    const N = 128, g = valueNoise(N, 7, [[N / 4, 0.5], [N / 16, 0.3], [1, 0.2]]), px = new Uint8Array(N * N * 4);
+    for (let i = 0; i < N * N; i++) { const r = Math.round(255 * (0.18 + (0.55 - 0.18) * g[i])); px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = r; px[i * 4 + 3] = 255; }
+    roughTex = new THREE.DataTexture(px, N, N, THREE.RGBAFormat); roughTex.wrapS = roughTex.wrapT = THREE.RepeatWrapping; roughTex.magFilter = THREE.LinearFilter;
+    roughTex.generateMipmaps = true; roughTex.minFilter = THREE.LinearMipmapLinearFilter; roughTex.repeat.set(4, 4); roughTex.needsUpdate = true;
+  }
+  if (!env) { const pm = new THREE.PMREMGenerator(renderer); env = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); }
+}
+function seamMask(mat) {
+  try {
+    const im = mat.map.image, w = im.naturalWidth || im.width, h = im.naturalHeight || im.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0); const src = cx.getImageData(0, 0, w, h).data, md = new ImageData(w, h);
+    for (let i = 0; i < src.length; i += 4) {
+      const L = .3 * src[i] + .59 * src[i + 1] + .11 * src[i + 2], k = Math.max(0, Math.min(1, (L - 110) / 50));
+      md.data[i] = md.data[i + 1] = md.data[i + 2] = Math.round(k * 255); md.data[i + 3] = 255;
+    }
+    const mm = new THREE.Texture(md); mm.flipY = mat.map.flipY; mm.needsUpdate = true; mat.metalnessMap = mm; mat.aoMap = mm;   // （絵と同じ向きに。音写しは GLB なので flipY false）
+    mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\n  roughnessFactor = mix(1.0, roughnessFactor, texture2D(metalnessMap, vMetalnessMapUv).b);'); };
+  } catch (e) { console.warn('seam mask', e); }
+}
 const metalMat = (o, renderer) => {
-  if (!env) env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;
-  return new THREE.MeshStandardMaterial({ map: o.map, color: o.color.clone(), metalness: .9, roughness: .32, envMap: env, envMapIntensity: 1, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
+  metalParts(renderer);
+  const m = new THREE.MeshStandardMaterial({ map: o.map, metalness: 0.75, roughness: 1, roughnessMap: roughTex, envMap: env, envMapIntensity: 1.2, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
+  if (o.map) seamMask(m);
+  return m;
 };
 
 // 鳥に見た目をかける。目（名前に eye）はいつも元のまま。span：鳥の元の大きさ（水彩の模様の細かさ）

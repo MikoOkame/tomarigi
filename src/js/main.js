@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
 import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
 import { applyLook, updatePaint } from './looks.js';
@@ -184,7 +185,9 @@ function seg(id, get, set) {
   mark(); return mark;
 }
 sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
-sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); }));
+// 金属の時だけ、音写しと同じ ACES のトーンマッピング（画面全体にかかる）
+const lookTone = () => { renderer.toneMapping = st.look === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
+sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); lookTone(); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
 sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); rebuildPerch(); }));
 document.querySelectorAll('.branchOnly').forEach(e => e.hidden = st.perch.kind !== 'branch');
@@ -206,7 +209,7 @@ $('fbx').onchange = async () => {
   $('birdSt').textContent = '読み込み中…';
   try {
     const r = await loadBird(f, imgs);
-    seatBird(st.bird); setLight(st.light); applyLook(bird, st.look, renderer, rawSpan);
+    seatBird(st.bird); setLight(st.light); applyLook(bird, st.look, renderer, rawSpan); lookTone();
     fitParts(r.clips);
     fillClipLists(); drawParts(); drawMoves();
     $('birdSt').textContent = `${f.name}　動き ${r.clips.length}` + (imgs.length ? `　画像 ${r.maps.length} / ${imgs.length} 枚を貼った` : '');
@@ -425,7 +428,7 @@ $('loadSet').onchange = async () => {
     for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
     if (o.light && typeof o.light === 'object') Object.assign(st.light, o.light);
     for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look']) if (o[k] != null) st[k] = o[k];
-    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan);
+    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan); lookTone();
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
