@@ -80,7 +80,10 @@ h3:first-child{margin-top:4px}
 <section id="t-bg">
   <div class="row"><label>背景</label><span class="seg" id="bgKind"><button data-k="color">色</button><button data-k="grad" class="on">グラデーション</button><button data-k="photo">写真</button></span></div>
   <div class="row"><label>色</label><input id="bg_c1" type="color" value="#dfe8ee"><input id="bg_c2" type="color" value="#f4efe2"></div>
+  <h3>写真</h3>
   <div class="row"><label class="btn" for="photo">写真を開く</label><input id="photo" type="file" accept="image/*"></div>
+  <div class="row"><label>写真のぼかし</label><input id="bg_blur" type="range" min="1" max="40" step="1" value="1"><output></output></div>
+  <div class="row"><label>写真の明るさ</label><input id="bg_bright" type="range" min="0.5" max="1.5" step="0.01" value="1"><output></output></div>
   <h3>光</h3>
   <div class="row"><label>光の色</label><input id="l_color" type="color" value="#fff1e0"><label>影の色</label><input id="l_shadow" type="color" value="#a9b2c8"></div>
   <div class="row"><label>強さ</label><input id="l_power" type="range" min="0" max="5" step="0.05" value="2.4"><output></output></div>

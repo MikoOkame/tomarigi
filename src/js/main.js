@@ -184,6 +184,8 @@ function seg(id, get, set) {
   box.querySelectorAll('button').forEach(b => b.onclick = () => { set(b.dataset.k); mark(); dirty = true; });
   mark(); return mark;
 }
+sync.push(bindRange('bg_blur', () => st.bg.blur, v => { st.bg.blur = v; drawBackground(st.bg, photo, aspectOf()); }, v => v));
+sync.push(bindRange('bg_bright', () => st.bg.bright, v => { st.bg.bright = v; drawBackground(st.bg, photo, aspectOf()); }, pc));
 sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
 // 金属の時だけ、音写しと同じ ACES のトーンマッピング（画面全体にかかる）
 const lookTone = () => { renderer.toneMapping = st.look === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
