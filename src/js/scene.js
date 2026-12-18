@@ -112,8 +112,47 @@ function taperTube(curve, r0, taper, segs = 64, radial = 14) {
   const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 2, uv.getX(i) * curve.getLength() / (r0 * 6.3) * .5);
   return g;
 }
+/* ---- 台座（暫定、12/18 N：枝の見栄えが悪いので、Maya のとまり木ができるまで）。モデルチェックの台座と同じ作り（年輪の天板・木目の側面）。
+   モデルチェックは鳥を 2 の箱に合わせる。こちらは高さ 1 なので、半分の大きさ ---- */
+function rng(seed) { return () => ((seed = Math.imul(seed ^ seed >>> 15, seed | 1) ^ (seed + Math.imul(seed ^ seed >>> 7, seed | 61))) >>> 0) / 4294967296; }
+function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+let plinthMats = null;
+function plinthParts() {
+  if (!plinthMats) {
+    const woodTop = canvasTex(1024, 1024, (g, w, h) => {
+      const r = rng(7); g.fillStyle = '#c79a6a'; g.fillRect(0, 0, w, h);
+      const cx = w * .49, cy = h * .51;
+      for (let k = 0; k < 72; k++) {
+        const rad = 8 + k * 7.2 + r() * 3, a0 = r() * Math.PI * 2, ph = r() * 6; g.beginPath();
+        for (let s = 0; s < 126; s++) { const a = a0 + s / 126 * Math.PI * 2, wob = Math.sin(a * 3 + ph) * 2.4 + Math.sin(a * 7 + ph * 2) * 1.1; const x = cx + Math.cos(a) * (rad + wob), y = cy + Math.sin(a) * (rad + wob) * .98; s ? g.lineTo(x, y) : g.moveTo(x, y); }
+        g.closePath(); g.strokeStyle = `rgba(${120 + r() * 20 | 0},${80 + r() * 14 | 0},${48 + r() * 10 | 0},${.22 + r() * .28})`; g.lineWidth = 1.2 + r() * 2.4; g.stroke();
+      }
+      for (let i = 0; i < 7000; i++) { g.fillStyle = `rgba(110,70,40,${r() * .08})`; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1); }
+    });
+    const woodSide = canvasTex(1024, 128, (g, w, h) => {
+      const r = rng(19); g.fillStyle = '#b98a5a'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 150; i++) { const y = r() * h, a = .1 + r() * .22, k = 1 + (r() * 3 | 0), ph = r() * 6; g.strokeStyle = `rgba(112,72,40,${a})`; g.lineWidth = .6 + r() * 1.5; g.beginPath();
+        for (let x = 0; x <= w; x += 16) { const yy = y + Math.sin(x / w * Math.PI * 2 * k + ph) * 2.2; x ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke(); }
+    });
+    woodSide.wrapS = THREE.RepeatWrapping; woodSide.repeat.set(3, 1);
+    plinthMats = { side: new THREE.MeshStandardMaterial({ map: woodSide, roughness: .7 }), top: new THREE.MeshStandardMaterial({ map: woodTop, roughness: .62 }) };
+  }
+  const { side, top } = plinthMats, k = .5, out = [];
+  const a = new THREE.Mesh(new THREE.CylinderGeometry(1.12 * k, 1.2 * k, .1 * k, 72, 1, true), side); a.position.y = -.05 * k;
+  const b = new THREE.Mesh(new THREE.CircleGeometry(1.12 * k, 72), top); b.rotation.x = -Math.PI / 2;
+  const c = new THREE.Mesh(new THREE.TorusGeometry(1.12 * k, .028 * k, 10, 96), side); c.rotation.x = Math.PI / 2; c.position.y = -.012 * k;
+  const d = new THREE.Mesh(new THREE.CylinderGeometry(1.24 * k, 1.28 * k, .06 * k, 72), side); d.position.y = -.13 * k;
+  for (const o of [a, b, c, d]) { o.castShadow = o.receiveShadow = true; out.push(o); }
+  return out;
+}
+
 export function buildPerch(p) {
   for (const c of [...perch.children]) { perch.remove(c); c.geometry.dispose(); }
+  if (p.kind !== 'branch') {
+    for (const o of plinthParts()) perch.add(o);
+    perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0);
+    return;
+  }
   const len = p.len, r0 = p.thick / 2, curve = branchCurve(len, p.bend, 1.3);
   const main = new THREE.Mesh(taperTube(curve, r0, u => 1.15 - .45 * u), perchMat);
   main.castShadow = main.receiveShadow = true; perch.add(main);
