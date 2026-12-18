@@ -1,5 +1,5 @@
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye } from './scene.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
 
@@ -21,6 +21,7 @@ const st = {
   moves: [],                       // 並び [{part, at}]
   voices: [],                      // [{at, gain}]
   singPart: '', reverb: .15,
+  eyes: { base: 0, list: [] },     // 目の表情：base が初め、list [{at, cell}] でその秒から切り替え
   text: { name: '', credit: '©丘芽美湖', show: true },
 };
 let photo = null, voiceBuf = null, voiceName = '', mixed = null, mixedKey = '';
@@ -82,6 +83,7 @@ function drawAt(time, W, H) {
   if (peek && peek.clip) poseClip(peek.clip, peek.time);
   else if (peek) { const p = partOf(peek.part); p ? poseAt([segOf(p.name, 0)], (performance.now() - peek.t0) / 1000) : (peek = null); }
   else poseAt(segments(), time);
+  { let c = st.eyes.base; for (const e of st.eyes.list.slice().sort((a, b) => a.at - b.at)) if (e.at <= time) c = e.cell; setEye(c); }
   placeCamera(st.cam, time, st.len);
   render(W, H);
 }
@@ -286,6 +288,24 @@ function drawMoves() {
 }
 $('moveAdd').onclick = () => { const last = st.moves[st.moves.length - 1]; if (!st.parts.length) return; st.moves.push({ part: (last || {}).part || st.parts[0].name, at: last ? +(last.at + 2).toFixed(1) : 0 }); drawMoves(); dirty = true; };
 
+/* ---- 目の表情 ---- */
+const EYE_N = 8, eyeOpts = sel => Array.from({ length: EYE_N }, (_, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${i + 1}</option>`).join('');
+function drawEyes() {
+  $('eyeBase').innerHTML = eyeOpts(st.eyes.base);
+  const box = $('eyeList'); box.innerHTML = '';
+  st.eyes.list.forEach((e, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = `<select>${eyeOpts(e.cell)}</select><input type="number" min="0" step="0.1" value="${e.at}"> 秒から<button class="x">外す</button>`;
+    const [sel, num] = [d.querySelector('select'), d.querySelector('input')];
+    sel.onchange = () => { e.cell = +sel.value; dirty = true; };
+    num.oninput = () => { e.at = Math.max(0, +num.value || 0); dirty = true; };
+    d.querySelector('.x').onclick = () => { st.eyes.list.splice(i, 1); drawEyes(); dirty = true; };
+    box.appendChild(d);
+  });
+}
+$('eyeBase').onchange = () => { st.eyes.base = +$('eyeBase').value; dirty = true; };
+$('eyeAdd').onclick = () => { const l = st.eyes.list[st.eyes.list.length - 1]; st.eyes.list.push({ cell: 1, at: l ? +(l.at + 1).toFixed(1) : +t.toFixed(1) }); drawEyes(); dirty = true; };
+
 /* ---- 声 ---- */
 $('vfile').onchange = async () => {
   const f = $('vfile').files[0]; $('vfile').value = ''; if (!f) return;
@@ -392,18 +412,18 @@ $('loadSet').onchange = async () => {
   const f = $('loadSet').files[0]; $('loadSet').value = ''; if (!f) return;
   try {
     const o = JSON.parse(await f.text());
-    for (const k of ['bird', 'perch', 'bg', 'cam', 'text']) if (o[k]) Object.assign(st[k], o[k]);
+    for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
     for (const k of ['light', 'aspect', 'len', 'singPart', 'reverb']) if (o[k] != null) st[k] = o[k];
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
     $('p_twig').checked = st.perch.twig; $('p_color').value = st.perch.color; $('bg_c1').value = st.bg.c1; $('bg_c2').value = st.bg.c2;
-    sync.forEach(s => s()); fillClipLists(); drawParts(); drawMoves(); drawVoices(); $('time').max = st.len;
+    sync.forEach(s => s()); fillClipLists(); drawParts(); drawMoves(); drawVoices(); drawEyes(); $('time').max = st.len;
     rebuildPerch(); layout(); mixed = null;
   } catch (e) { $('outSt').textContent = '設定を読めなかった'; }
 };
 
 /* ---- 始め ---- */
-rebuildPerch(); layout(); showTime(); fillClipLists(); drawParts(); drawMoves(); drawVoices();
+rebuildPerch(); layout(); showTime(); fillClipLists(); drawParts(); drawMoves(); drawVoices(); drawEyes();
 requestAnimationFrame(frame);
 window.__tomarigi = { st, get t() { return t; }, set t(v) { t = v; dirty = true; }, birdRoot, focus, segments, poseAt, clips: () => clips };

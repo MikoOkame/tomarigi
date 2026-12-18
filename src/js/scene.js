@@ -267,6 +267,13 @@ export function poseAt(segs, t, fade = .35) {
   mixer.update(0);
 }
 // 素材の中のある秒の姿勢（区切りを探す時）
+/* ---- 目の表情：目の画像は 4×4 のマス（N の tex_bird_eye_01、2000px で一マス 500px）。目のメッシュは左上のマスを指している。
+   cell 0〜15（左上から右へ、行ごと）に、絵をずらして切り替える ---- */
+export function setEye(cell) {
+  if (!bird) return;
+  const c = cell % 4, r = Math.floor(cell / 4);
+  bird.traverse(o => { if (o.isMesh && /eye/i.test(o.name)) for (const m of [].concat(o.material)) if (m.map) { m.map.offset.set(c * .25, -r * .25); } });
+}
 export function poseClip(name, time) {
   if (!mixer || !actions[name]) return;
   mixer.stopAllAction();

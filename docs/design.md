@@ -96,3 +96,8 @@
 - playwright と swiftshader（`/opt/pw-browsers/chromium`）。`https://` のページとして開く（route で `index.html` を返す）。
 - `window.__tomarigi` に設定（`st`）・時刻（`t`）・`segments()` などを出してある。
 - 試しの素材：音綴りの `assets/bird_mdl/FBX/MyBird.fbx` とその `texture/`、torinokoe の `voices/*.json`。どれもこのリポジトリには入れない。
+
+## 12. 目の表情（12/18）
+- 目の画像（tex_bird_eye_01）は 4×4 のマス。目のメッシュ（名前に eye を含む）は左上のマスを指しているので、絵をずらして（map.offset）切り替える。
+- 「動き」の画面の「目」：初めの番号と、その秒から変える番号の並び。番号は左上から右へ 1〜4、二段目が 5〜8。
+- 時刻から決めるので、書き出しでも同じに出る。
