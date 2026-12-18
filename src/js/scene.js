@@ -1,6 +1,7 @@
 // 場面：描画・光・背景・とまり木・鳥（FBX）・動き・カメラ
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { bakeClips } from './fbxcurves.js';
 
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(30, 9 / 16, .02, 200);
@@ -189,6 +190,7 @@ export async function loadBird(fbxFile, imageFiles) {
   });
   const buf = await fbxFile.arrayBuffer();
   const obj = new FBXLoader(manager).parse(buf, '');
+  bakeClips(buf, obj.animations || [], 30);   // Maya の曲線で毎フレームに焼き直す（fbxcurves.js）
   await new Promise(res => { let done = false; manager.onLoad = () => { if (!done) { done = true; res(); } }; setTimeout(() => { if (!done) { done = true; res(); } }, 1500); });
   // 画像が何も合わず、一枚だけ選ばれていて、材質に絵が無ければ、それを全部に貼る
   const images = Object.keys(urls);
