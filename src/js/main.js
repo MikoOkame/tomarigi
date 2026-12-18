@@ -1,11 +1,12 @@
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
+import { applyLook, updatePaint } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
 
 const $ = id => document.getElementById(id);
 const ASPECTS = { '9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080] };
-const CAM_PRESETS = { side: { yaw: 90, pitch: 4, dist: 6.0 }, diag: { yaw: 35, pitch: 8, dist: 5.6 }, close: { yaw: 25, pitch: 6, dist: 3.0 } };
+const CAM_PRESETS = { side: { yaw: 90, pitch: 4, dist: 6.0, panX: 0, panY: 0 }, diag: { yaw: 35, pitch: 8, dist: 5.6, panX: 0, panY: 0 }, close: { yaw: 25, pitch: 6, dist: 3.0, panX: 0, panY: 0 } };
 const FPS = 30;
 
 // 設定（保存する中身）
@@ -13,8 +14,9 @@ const st = {
   v: 2,
   bird: { yaw: 0, lift: 0 },
   perch: { kind: 'plinth', thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
-  bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 12, bright: 1 },
-  light: 'morning',
+  bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 1, bright: 1 },
+  light: { color: '#fff1e0', shadow: '#a9b2c8', power: 2.4, yaw: -45, pitch: 40 },
+  look: 'normal',                  // 見た目：normal・water・toon・metal
   cam: { yaw: 35, pitch: 8, dist: 5.6, orbit: 0 },
   aspect: '9:16', len: 12,
   parts: [],                       // 区切り [{name, clip, from, to, loop}]（素材の from〜to 秒に名前）
@@ -85,6 +87,7 @@ function drawAt(time, W, H) {
   else poseAt(segments(), time);
   { let c = st.eyes.base; for (const e of st.eyes.list.slice().sort((a, b) => a.at - b.at)) if (e.at <= time) c = e.cell; setEye(c); }
   placeCamera(st.cam, time, st.len);
+  if (st.look === 'water') { camera.updateMatrixWorld(); updatePaint(camera, sun, hemi); }
   render(W, H);
 }
 function frame() {
@@ -126,16 +129,22 @@ $('play').onclick = () => playing ? stopPlay() : startPlay();
 $('time').oninput = () => { if (playing) stopPlay(); stopPeek(); t = +$('time').value; showTime(); dirty = true; };
 
 /* ---- 下見の上の操作：一本指で向きと高さ、二本指とホイールで距離 ---- */
-const pts = new Map(); let pinch0 = 0, dist0 = 0;
-stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); dist0 = st.cam.dist; } });
+const pts = new Map(); let pinch0 = 0, dist0 = 0, mid0 = null;
+const mid = () => { const [a, b] = [...pts.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+// 一画素で動く量（距離と画角から）
+const perPx = () => 2 * st.cam.dist * Math.tan(camera.fov * Math.PI / 360) / stage.clientHeight;
+stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); dist0 = st.cam.dist; mid0 = mid(); } });
 stage.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId)) return;
   const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
-  if (pts.size === 1) { st.cam.yaw = wrap(st.cam.yaw - dx * .4); st.cam.pitch = clamp(st.cam.pitch + dy * .25, -15, 60); }
-  else if (pts.size === 2 && pinch0 > 0) { const [a, b] = [...pts.values()]; st.cam.dist = clamp(dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), .6, 14); }
+  if (pts.size === 1 && (e.shiftKey || e.buttons === 2)) { const k = perPx(); st.cam.panX = (st.cam.panX || 0) - dx * k; st.cam.panY = (st.cam.panY || 0) + dy * k; }
+  else if (pts.size === 1) { st.cam.yaw = wrap(st.cam.yaw - dx * .4); st.cam.pitch = clamp(st.cam.pitch + dy * .25, -15, 60); }
+  else if (pts.size === 2 && pinch0 > 0) { const [a, b] = [...pts.values()]; st.cam.dist = clamp(dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), .6, 14);
+    const m = mid(), k = perPx(); st.cam.panX = (st.cam.panX || 0) - (m[0] - mid0[0]) * k; st.cam.panY = (st.cam.panY || 0) + (m[1] - mid0[1]) * k; mid0 = m; }
   syncCam(); dirty = true;
 });
 const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
+stage.addEventListener('contextmenu', e => e.preventDefault());
 stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
 stage.addEventListener('wheel', e => { e.preventDefault(); st.cam.dist = clamp(st.cam.dist * (1 + e.deltaY * .001), .6, 14); syncCam(); dirty = true; }, { passive: false });
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
@@ -155,8 +164,9 @@ sync.push(bindRange('b_lift', () => st.bird.lift, v => { st.bird.lift = v; seatB
 for (const k of ['thick', 'bend', 'len', 'at']) sync.push(bindRange('p_' + k, () => st.perch[k], v => { st.perch[k] = v; rebuildPerch(); }, f2));
 $('p_twig').onchange = () => { st.perch.twig = $('p_twig').checked; rebuildPerch(); };
 $('p_color').oninput = () => { st.perch.color = $('p_color').value; rebuildPerch(); };
-sync.push(bindRange('bg_blur', () => st.bg.blur, v => { st.bg.blur = v; drawBackground(st.bg, photo, aspectOf()); }, v => v));
-sync.push(bindRange('bg_bright', () => st.bg.bright, v => { st.bg.bright = v; drawBackground(st.bg, photo, aspectOf()); }, pc));
+for (const k of ['power', 'yaw', 'pitch']) sync.push(bindRange('l_' + k, () => st.light[k], v => { st.light[k] = v; setLight(st.light); }, k === 'power' ? f2 : deg));
+$('l_color').oninput = () => { st.light.color = $('l_color').value; setLight(st.light); dirty = true; };
+$('l_shadow').oninput = () => { st.light.shadow = $('l_shadow').value; setLight(st.light); dirty = true; };
 $('bg_c1').oninput = () => { st.bg.c1 = $('bg_c1').value; drawBackground(st.bg, photo, aspectOf()); dirty = true; };
 $('bg_c2').oninput = () => { st.bg.c2 = $('bg_c2').value; drawBackground(st.bg, photo, aspectOf()); dirty = true; };
 const syncCam = (() => { const fs = [bindRange('c_yaw', () => st.cam.yaw, v => st.cam.yaw = v, deg), bindRange('c_pitch', () => st.cam.pitch, v => st.cam.pitch = v, deg),
@@ -174,7 +184,7 @@ function seg(id, get, set) {
   mark(); return mark;
 }
 sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
-sync.push(seg('light', () => st.light, k => { st.light = k; setLight(k); }));
+sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
 sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); rebuildPerch(); }));
 document.querySelectorAll('.branchOnly').forEach(e => e.hidden = st.perch.kind !== 'branch');
@@ -196,7 +206,7 @@ $('fbx').onchange = async () => {
   $('birdSt').textContent = '読み込み中…';
   try {
     const r = await loadBird(f, imgs);
-    seatBird(st.bird); setLight(st.light);
+    seatBird(st.bird); setLight(st.light); applyLook(bird, st.look, renderer, rawSpan);
     fitParts(r.clips);
     fillClipLists(); drawParts(); drawMoves();
     $('birdSt').textContent = `${f.name}　動き ${r.clips.length}` + (imgs.length ? `　画像 ${r.maps.length} / ${imgs.length} 枚を貼った` : '');
@@ -413,7 +423,9 @@ $('loadSet').onchange = async () => {
   try {
     const o = JSON.parse(await f.text());
     for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
-    for (const k of ['light', 'aspect', 'len', 'singPart', 'reverb']) if (o[k] != null) st[k] = o[k];
+    if (o.light && typeof o.light === 'object') Object.assign(st.light, o.light);
+    for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look']) if (o[k] != null) st[k] = o[k];
+    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan);
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;

@@ -22,18 +22,14 @@ export function initRenderer(canvas) {
   return renderer;
 }
 
-/* ---- 光：朝・昼・夕（太陽の向き・色・強さ、空と地面の色） ---- */
-export const LIGHTS = {
-  morning: { dir: [-1, .7, .9], col: 0xffe4c8, int: 2.4, sky: 0xd6e4f2, ground: 0xb0a48e, hemi: 1.05 },
-  noon: { dir: [.3, 1.2, .6], col: 0xfff7ec, int: 2.7, sky: 0xdce9f8, ground: 0xa8a492, hemi: 1.15 },
-  evening: { dir: [-1, .32, .35], col: 0xffb27a, int: 2.2, sky: 0xbcb4d6, ground: 0x86705f, hemi: .85 },
-};
-export function setLight(key) {
-  const L = LIGHTS[key] || LIGHTS.morning;
-  sun.color.setHex(L.col); sun.intensity = L.int;
-  sun.position.set(...L.dir).normalize().multiplyScalar(6).add(focus);
+/* ---- 光：太陽の色・強さ・向き（横の角度と高さ）、影の色（影の所を照らす空の光の色。影はこの色に沈む） ---- */
+export { sun, hemi };
+export function setLight(L) {
+  sun.color.set(L.color); sun.intensity = L.power;
+  const a = L.yaw * Math.PI / 180, e = L.pitch * Math.PI / 180;
+  sun.position.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(6).add(focus);
   sun.target.position.copy(focus);
-  hemi.color.setHex(L.sky); hemi.groundColor.setHex(L.ground); hemi.intensity = L.hemi;
+  hemi.color.set(L.shadow); hemi.groundColor.set(L.shadow).multiplyScalar(.8); hemi.intensity = 1.1;
 }
 
 /* ---- 背景：色・上下のグラデーション・写真（ぼかし・明るさ）。2D の絵を作って scene.background に ---- */
@@ -173,7 +169,7 @@ export function buildPerch(p) {
 
 /* ---- 鳥：FBX と、一緒に選んだ画像（名前で突き合わせて貼る） ---- */
 export const birdRoot = new THREE.Group(); scene.add(birdRoot);
-export let bird = null, mixer = null, clips = [];
+export let bird = null, mixer = null, clips = [], rawSpan = 1;
 let actions = {}, actionsB = {}, baseBox = null;   // actionsB：同じ素材の別の区切りへ溶かす時の二つ目
 export const focus = new THREE.Vector3(0, .5, 0);
 
@@ -230,7 +226,7 @@ export async function loadBird(fbxFile, imageFiles) {
   poseAt([], 0);
   bird.updateMatrixWorld(true);
   baseBox = new THREE.Box3().setFromObject(bird, true);
-  const h = Math.max(1e-6, baseBox.max.y - baseBox.min.y);
+  const h = Math.max(1e-6, baseBox.max.y - baseBox.min.y); rawSpan = h;
   bird.scale.setScalar(1 / h);
   bird.updateMatrixWorld(true);
   baseBox = new THREE.Box3().setFromObject(bird, true);
@@ -287,6 +283,9 @@ export function placeCamera(c, t, len) {
   const yaw = (c.yaw + orbit) * Math.PI / 180, pitch = c.pitch * Math.PI / 180;
   camera.position.set(focus.x + Math.sin(yaw) * Math.cos(pitch) * c.dist, focus.y + Math.sin(pitch) * c.dist, focus.z + Math.cos(yaw) * Math.cos(pitch) * c.dist);
   camera.lookAt(focus.x, focus.y + (c.lookY || 0), focus.z);
+  // 平行移動（二本指）：画面の右・上へ、カメラと見る所を一緒にずらす
+  if (c.panX || c.panY) { camera.updateMatrixWorld(); const m = camera.matrixWorld.elements;
+    camera.position.x += m[0] * (c.panX || 0) + m[4] * (c.panY || 0); camera.position.y += m[1] * (c.panX || 0) + m[5] * (c.panY || 0); camera.position.z += m[2] * (c.panX || 0) + m[6] * (c.panY || 0); }
 }
 
 // 画角：短い辺に 30°（縦長でも鳥の幅が切れない）
