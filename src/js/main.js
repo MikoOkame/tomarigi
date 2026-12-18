@@ -5,7 +5,7 @@ import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
 
 const $ = id => document.getElementById(id);
 const ASPECTS = { '9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080] };
-const CAM_PRESETS = { side: { yaw: 90, pitch: 4, dist: 3.0 }, diag: { yaw: 35, pitch: 8, dist: 2.8 }, close: { yaw: 25, pitch: 6, dist: 1.5 } };
+const CAM_PRESETS = { side: { yaw: 90, pitch: 4, dist: 6.0 }, diag: { yaw: 35, pitch: 8, dist: 5.6 }, close: { yaw: 25, pitch: 6, dist: 3.0 } };
 const FPS = 30;
 
 // 設定（保存する中身）
@@ -15,7 +15,7 @@ const st = {
   perch: { thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
   bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 12, bright: 1 },
   light: 'morning',
-  cam: { yaw: 35, pitch: 8, dist: 2.8, orbit: 0 },
+  cam: { yaw: 35, pitch: 8, dist: 5.6, orbit: 0 },
   aspect: '9:16', len: 12,
   parts: [],                       // 区切り [{name, clip, from, to, loop}]（素材の from〜to 秒に名前）
   moves: [],                       // 並び [{part, at}]
@@ -130,12 +130,12 @@ stage.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId)) return;
   const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
   if (pts.size === 1) { st.cam.yaw = wrap(st.cam.yaw - dx * .4); st.cam.pitch = clamp(st.cam.pitch + dy * .25, -15, 60); }
-  else if (pts.size === 2 && pinch0 > 0) { const [a, b] = [...pts.values()]; st.cam.dist = clamp(dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), .6, 8); }
+  else if (pts.size === 2 && pinch0 > 0) { const [a, b] = [...pts.values()]; st.cam.dist = clamp(dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), .6, 14); }
   syncCam(); dirty = true;
 });
 const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
 stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
-stage.addEventListener('wheel', e => { e.preventDefault(); st.cam.dist = clamp(st.cam.dist * (1 + e.deltaY * .001), .6, 8); syncCam(); dirty = true; }, { passive: false });
+stage.addEventListener('wheel', e => { e.preventDefault(); st.cam.dist = clamp(st.cam.dist * (1 + e.deltaY * .001), .6, 14); syncCam(); dirty = true; }, { passive: false });
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
 
 /* ---- つまみ ---- */

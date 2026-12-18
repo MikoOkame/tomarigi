@@ -173,7 +173,9 @@ export async function loadBird(fbxFile, imageFiles) {
   // つやを抑える（Maya の Phong のまま光ると、つるつるに見える）
   for (const m of mats) {
     if (m.isMeshPhongMaterial) { m.shininess = 6; m.specular && m.specular.setScalar(.06); }
-    if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+    if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.color && m.color.set(0xffffff); }   // Maya の拡散 0.8 が掛かって灰色になるのを防ぐ
+    // Maya の透明（画像の透明）を FBXLoader は alphaMap にするが、three の alphaMap は緑の明るさで抜くので、黒い目が消える。画像そのものの透明で抜く
+    if (m.alphaMap) { m.alphaMap = null; m.transparent = true; m.alphaTest = .02; }
     m.needsUpdate = true;
   }
   if (bird) { birdRoot.remove(bird); }
