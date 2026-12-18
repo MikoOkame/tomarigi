@@ -1,0 +1,407 @@
+// とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip } from './scene.js';
+import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
+import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
+
+const $ = id => document.getElementById(id);
+const ASPECTS = { '9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080] };
+const CAM_PRESETS = { side: { yaw: 90, pitch: 4, dist: 3.0 }, diag: { yaw: 35, pitch: 8, dist: 2.8 }, close: { yaw: 25, pitch: 6, dist: 1.5 } };
+const FPS = 30;
+
+// 設定（保存する中身）
+const st = {
+  v: 2,
+  bird: { yaw: 0, lift: 0 },
+  perch: { thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
+  bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 12, bright: 1 },
+  light: 'morning',
+  cam: { yaw: 35, pitch: 8, dist: 2.8, orbit: 0 },
+  aspect: '9:16', len: 12,
+  parts: [],                       // 区切り [{name, clip, from, to, loop}]（素材の from〜to 秒に名前）
+  moves: [],                       // 並び [{part, at}]
+  voices: [],                      // [{at, gain}]
+  singPart: '', reverb: .15,
+  text: { name: '', credit: '©丘芽美湖', show: true },
+};
+let photo = null, voiceBuf = null, voiceName = '', mixed = null, mixedKey = '';
+let playing = false, actx = null, src = null, playT0 = 0, playFrom = 0, t = 0;
+let peek = null;                    // 素材を見ている間：{clip, time} か {part, t0}（区切りを繰り返して見る）
+
+/* ---- 下見の大きさ：出来上がりと同じ形で、画面に収まるように ---- */
+const gl = $('gl'), over = $('over'), stage = $('stage');
+initRenderer(gl);
+function aspectOf() { const [w, h] = ASPECTS[st.aspect]; return w / h; }
+function layout() {
+  const a = aspectOf(), maxW = Math.min(window.innerWidth - 32, 900), maxH = Math.max(220, window.innerHeight * .56);
+  let w = maxW, h = w / a; if (h > maxH) { h = maxH; w = h * a; }
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
+  over.width = Math.round(w * dpr); over.height = Math.round(h * dpr);
+  drawBackground(st.bg, photo, a);
+  dirty = true;
+}
+window.addEventListener('resize', layout);
+
+/* ---- 文字（名前と作者）：下見の上と、書き出しの絵に同じものを描く ---- */
+function drawText(g, W, H) {
+  g.clearRect(0, 0, W, H);
+  if (!st.text.show) return;
+  const u = Math.min(W, H) / 1080, pad = 54 * u;
+  g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+  if (st.text.name) {
+    g.font = `500 ${Math.round(64 * u)}px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif`;
+    g.lineWidth = 8 * u; g.strokeStyle = '#fbf8f2'; g.fillStyle = '#3b352d';
+    g.strokeText(st.text.name, pad, H - pad); g.fillText(st.text.name, pad, H - pad);
+  }
+  if (st.text.credit) {
+    g.font = `${Math.round(30 * u)}px -apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif`;
+    const w = g.measureText(st.text.credit).width;
+    g.lineWidth = 5 * u; g.strokeStyle = '#fbf8f2'; g.fillStyle = '#5c5448';
+    g.strokeText(st.text.credit, W - pad - w, H - pad); g.fillText(st.text.credit, W - pad - w, H - pad);
+  }
+}
+
+/* ---- 動きの並び：区切りの名前を素材の秒に直す。鳴く間は鳴く動きに（声の置き場所から作る） ---- */
+const partOf = name => st.parts.find(p => p.name === name);
+const segOf = (name, at) => { const p = partOf(name); return p && { clip: p.clip, from: p.from, to: p.to, loop: p.loop, at, part: name }; };
+function segments() {
+  const base = st.moves.map(m => segOf(m.part, m.at)).filter(Boolean).sort((a, b) => a.at - b.at);
+  if (!partOf(st.singPart) || !voiceBuf || !st.voices.length) return base;
+  const d = voiceBuf.duration, spans = st.voices.map(v => [v.at, v.at + d]).sort((a, b) => a[0] - b[0]);
+  const inSpan = x => spans.some(([a, b]) => x > a && x < b);
+  const baseAt = x => { let c = base[0]; for (const m of base) if (m.at <= x) c = m; return c; };
+  const out = base.filter(m => !inSpan(m.at));
+  for (const [a, b] of spans) { out.push(segOf(st.singPart, a)); const c = baseAt(b); if (c) out.push({ ...c, at: b }); }
+  return out.sort((x, y) => x.at - y.at);
+}
+
+/* ---- 1 コマ描く ---- */
+let dirty = true;
+function drawAt(time, W, H) {
+  if (peek && peek.clip) poseClip(peek.clip, peek.time);
+  else if (peek) { const p = partOf(peek.part); p ? poseAt([segOf(p.name, 0)], (performance.now() - peek.t0) / 1000) : (peek = null); }
+  else poseAt(segments(), time);
+  placeCamera(st.cam, time, st.len);
+  render(W, H);
+}
+function frame() {
+  requestAnimationFrame(frame);
+  if (playing) {
+    t = playFrom + (actx.currentTime - playT0);
+    if (t >= st.len) { stopPlay(); t = st.len; }
+    $('time').value = t; showTime(); dirty = true;
+  }
+  if (peek && peek.part) dirty = true;
+  if (!dirty) return;
+  dirty = false;
+  drawAt(t, gl.width, gl.height);
+  drawText(over.getContext('2d'), over.width, over.height);
+}
+function showTime() { $('tlab').textContent = `${t.toFixed(1)} / ${st.len.toFixed(1)} 秒`; }
+
+/* ---- 音：置いた声をまとめた一本（変わった時だけ作り直す） ---- */
+async function mixedAudio() {
+  const key = JSON.stringify([st.voices, st.len, st.reverb, voiceName]);
+  if (mixed && key === mixedKey) return mixed;
+  mixed = voiceBuf && st.voices.length ? await mixVoices(voiceBuf, st.voices, st.len, st.reverb) : null;
+  mixedKey = key; return mixed;
+}
+async function startPlay() {
+  stopPeek();
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') await actx.resume();
+  const buf = await mixedAudio();
+  playFrom = t >= st.len - .05 ? 0 : t; playT0 = actx.currentTime + .05;
+  if (buf) { src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination); src.start(playT0, playFrom); src.onended = () => { try { src && src.disconnect(); } catch (e) {} }; }
+  playing = true; $('play').textContent = '止める';
+}
+function stopPlay() {
+  playing = false; $('play').textContent = '再生';
+  if (src) { try { src.stop(); } catch (e) {} src = null; }
+}
+$('play').onclick = () => playing ? stopPlay() : startPlay();
+$('time').oninput = () => { if (playing) stopPlay(); stopPeek(); t = +$('time').value; showTime(); dirty = true; };
+
+/* ---- 下見の上の操作：一本指で向きと高さ、二本指とホイールで距離 ---- */
+const pts = new Map(); let pinch0 = 0, dist0 = 0;
+stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); dist0 = st.cam.dist; } });
+stage.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pts.size === 1) { st.cam.yaw = wrap(st.cam.yaw - dx * .4); st.cam.pitch = clamp(st.cam.pitch + dy * .25, -15, 60); }
+  else if (pts.size === 2 && pinch0 > 0) { const [a, b] = [...pts.values()]; st.cam.dist = clamp(dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), .6, 8); }
+  syncCam(); dirty = true;
+});
+const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
+stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+stage.addEventListener('wheel', e => { e.preventDefault(); st.cam.dist = clamp(st.cam.dist * (1 + e.deltaY * .001), .6, 8); syncCam(); dirty = true; }, { passive: false });
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
+
+/* ---- つまみ ---- */
+function bindRange(id, get, set, fmt = v => v) {
+  const i = $(id), o = i.nextElementSibling;
+  const show = () => { if (o && o.tagName === 'OUTPUT') o.textContent = fmt(+i.value); };
+  i.value = get(); show();
+  i.oninput = () => { set(+i.value); show(); dirty = true; };
+  return () => { i.value = get(); show(); };
+}
+const deg = v => Math.round(v) + '°', f2 = v => v.toFixed(2), pc = v => Math.round(v * 100) + '%';
+const sync = [];
+sync.push(bindRange('b_yaw', () => st.bird.yaw, v => { st.bird.yaw = v; seatBird(st.bird); }, deg));
+sync.push(bindRange('b_lift', () => st.bird.lift, v => { st.bird.lift = v; seatBird(st.bird); }, f2));
+for (const k of ['thick', 'bend', 'len', 'at']) sync.push(bindRange('p_' + k, () => st.perch[k], v => { st.perch[k] = v; rebuildPerch(); }, f2));
+$('p_twig').onchange = () => { st.perch.twig = $('p_twig').checked; rebuildPerch(); };
+$('p_color').oninput = () => { st.perch.color = $('p_color').value; rebuildPerch(); };
+sync.push(bindRange('bg_blur', () => st.bg.blur, v => { st.bg.blur = v; drawBackground(st.bg, photo, aspectOf()); }, v => v));
+sync.push(bindRange('bg_bright', () => st.bg.bright, v => { st.bg.bright = v; drawBackground(st.bg, photo, aspectOf()); }, pc));
+$('bg_c1').oninput = () => { st.bg.c1 = $('bg_c1').value; drawBackground(st.bg, photo, aspectOf()); dirty = true; };
+$('bg_c2').oninput = () => { st.bg.c2 = $('bg_c2').value; drawBackground(st.bg, photo, aspectOf()); dirty = true; };
+const syncCam = (() => { const fs = [bindRange('c_yaw', () => st.cam.yaw, v => st.cam.yaw = v, deg), bindRange('c_pitch', () => st.cam.pitch, v => st.cam.pitch = v, deg),
+  bindRange('c_dist', () => st.cam.dist, v => st.cam.dist = v, f2), bindRange('c_orbit', () => st.cam.orbit, v => st.cam.orbit = v, deg)]; return () => fs.forEach(f => f()); })();
+sync.push(syncCam);
+sync.push(bindRange('o_len', () => st.len, v => { st.len = v; $('time').max = v; if (t > v) t = v; showTime(); }, v => v + ' 秒'));
+sync.push(bindRange('v_rev', () => st.reverb, v => { st.reverb = v; }, pc));
+$('tx_name').oninput = () => { st.text.name = $('tx_name').value; dirty = true; };
+$('tx_credit').oninput = () => { st.text.credit = $('tx_credit').value; dirty = true; };
+$('tx_show').onchange = () => { st.text.show = $('tx_show').checked; dirty = true; };
+
+function seg(id, get, set) {
+  const box = $(id), mark = () => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === get()));
+  box.querySelectorAll('button').forEach(b => b.onclick = () => { set(b.dataset.k); mark(); dirty = true; });
+  mark(); return mark;
+}
+sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
+sync.push(seg('light', () => st.light, k => { st.light = k; setLight(k); }));
+sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
+sync.push(seg('aspect', () => st.aspect, k => { st.aspect = k; layout(); }));
+
+function rebuildPerch() { buildPerch(st.perch); seatBird(st.bird); setLight(st.light); dirty = true; }
+
+/* ---- タブ ---- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === 't-' + b.dataset.t));
+});
+
+/* ---- 鳥を開く ---- */
+$('fbx').onchange = async () => {
+  const files = [...$('fbx').files]; $('fbx').value = '';
+  const f = files.find(x => /\.fbx$/i.test(x.name)), imgs = files.filter(x => x !== f && /\.(png|jpe?g|webp|tga|bmp)$/i.test(x.name));
+  if (!f) { $('birdSt').textContent = 'FBX が選ばれていない'; return; }
+  $('birdSt').textContent = '読み込み中…';
+  try {
+    const r = await loadBird(f, imgs);
+    seatBird(st.bird); setLight(st.light);
+    fitParts(r.clips);
+    fillClipLists(); drawParts(); drawMoves();
+    $('birdSt').textContent = `${f.name}　動き ${r.clips.length}` + (imgs.length ? `　画像 ${r.maps.length} / ${imgs.length} 枚を貼った` : '');
+    dirty = true;
+  } catch (e) { console.error(e); $('birdSt').textContent = '読めなかった：' + (e.message || e); }
+};
+
+/* ---- 区切りと並び ---- */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const opts = (names, sel) => names.map(n => `<option${n === sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
+// モデルを開いた時：今の区切りのうち、その素材が無いものは捨てる。一つも残らなければ、素材ごとに丸ごとの区切りを作る
+function fitParts(list) {
+  const has = n => list.some(c => c.name === n);
+  st.parts = st.parts.filter(p => has(p.clip));
+  if (!st.parts.length) st.parts = list.map(c => ({ name: c.name, clip: c.name, from: 0, to: +c.dur.toFixed(2), loop: true }));
+  const first = (st.parts.find(p => /idle|止|まる/i.test(p.name)) || st.parts[0] || {}).name;
+  st.moves = st.moves.filter(m => partOf(m.part));
+  if (!st.moves.length && first) st.moves = [{ part: first, at: 0 }];
+  if (st.singPart && !partOf(st.singPart)) st.singPart = '';
+  if (!st.singPart) { const s = st.parts.find(p => /sing|鳴|さえず/i.test(p.name)); if (s) st.singPart = s.name; }
+}
+function fillClipLists() {
+  $('singPart').innerHTML = '<option value="">そのまま</option>' + opts(st.parts.map(p => p.name), st.singPart);
+  const pc = $('peekClip'), cur = pc.value;
+  pc.innerHTML = opts(clips.map(c => c.name), cur || (clips[0] && clips[0].name));
+  peekRange();
+}
+$('singPart').onchange = () => { st.singPart = $('singPart').value; dirty = true; };
+// 素材を見る：つまみの間は、下見がその素材のその秒になる
+function peekRange() {
+  const c = clips.find(c => c.name === $('peekClip').value);
+  $('peekT').max = c ? c.duration.toFixed(2) : 1; $('peekO').textContent = (+$('peekT').value).toFixed(2) + ' 秒';
+}
+$('peekClip').onchange = () => { $('peekT').value = 0; peekRange(); };
+$('peekT').oninput = () => { if (playing) stopPlay(); stopPeek(); peek = { clip: $('peekClip').value, time: +$('peekT').value }; peekRange(); dirty = true; };
+function stopPeek() { if (!peek) return; peek = null; document.querySelectorAll('#partList button.on').forEach(b => b.classList.remove('on')); dirty = true; }
+function drawParts() {
+  const box = $('partList'); box.innerHTML = '';
+  st.parts.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = `<input type="text" value="${esc(p.name)}"><select>${opts(clips.map(c => c.name), p.clip)}</select>`
+      + `<input type="number" min="0" step="0.01" value="${p.from}">〜<input type="number" min="0" step="0.01" value="${p.to}"> 秒`
+      + `<label><input type="checkbox"${p.loop !== false ? ' checked' : ''}> くり返す</label><button class="see">見る</button><button class="x">外す</button>`;
+    const [nm, from, to] = d.querySelectorAll('input[type=text],input[type=number]'), sel = d.querySelector('select'), lp = d.querySelector('input[type=checkbox]');
+    const see = d.querySelector('.see');
+    nm.onchange = () => {   // 名前を変えたら、並びと鳴く動きの方も合わせる
+      const old = p.name, n = nm.value.trim() || old;
+      if (n !== old && partOf(n)) { nm.value = old; return; }
+      p.name = n; nm.value = n;
+      st.moves.forEach(m => { if (m.part === old) m.part = n; }); if (st.singPart === old) st.singPart = n;
+      if (peek && peek.part === old) peek.part = n;
+      fillClipLists(); drawMoves();
+    };
+    sel.onchange = () => { p.clip = sel.value; dirty = true; };
+    from.oninput = () => { p.from = Math.max(0, +from.value || 0); dirty = true; };
+    to.oninput = () => { p.to = Math.max(0, +to.value || 0); dirty = true; };
+    lp.onchange = () => { p.loop = lp.checked; dirty = true; };
+    see.onclick = () => {
+      const on = peek && peek.part === p.name; if (playing) stopPlay(); stopPeek();
+      if (!on) { peek = { part: p.name, t0: performance.now() }; see.classList.add('on'); }
+    };
+    d.querySelector('.x').onclick = () => {
+      if (st.parts.length < 2) return;
+      st.parts.splice(i, 1); stopPeek();
+      st.moves = st.moves.filter(m => m.part !== p.name); if (st.singPart === p.name) st.singPart = '';
+      fillClipLists(); drawParts(); drawMoves(); dirty = true;
+    };
+    box.appendChild(d);
+  });
+}
+$('partAdd').onclick = () => {
+  const c = clips.find(c => c.name === $('peekClip').value) || clips[0]; if (!c) return;
+  let k = st.parts.length + 1; while (partOf('動き' + k)) k++;
+  const at = +(+$('peekT').value).toFixed(2);
+  st.parts.push({ name: '動き' + k, clip: c.name, from: at, to: +Math.min(c.duration, at + 2).toFixed(2), loop: true });
+  fillClipLists(); drawParts(); drawMoves();
+};
+function drawMoves() {
+  const box = $('moveList'); box.innerHTML = '';
+  st.moves.forEach((m, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = `<select>${opts(st.parts.map(p => p.name), m.part)}</select><input type="number" min="0" step="0.1" value="${m.at}"> 秒から<button class="x">外す</button>`;
+    const [sel, num, x] = [d.querySelector('select'), d.querySelector('input'), d.querySelector('.x')];
+    sel.onchange = () => { m.part = sel.value; dirty = true; };
+    num.oninput = () => { m.at = Math.max(0, +num.value || 0); dirty = true; };
+    x.onclick = () => { st.moves.splice(i, 1); drawMoves(); dirty = true; };
+    box.appendChild(d);
+  });
+}
+$('moveAdd').onclick = () => { const last = st.moves[st.moves.length - 1]; if (!st.parts.length) return; st.moves.push({ part: (last || {}).part || st.parts[0].name, at: last ? +(last.at + 2).toFixed(1) : 0 }); drawMoves(); dirty = true; };
+
+/* ---- 声 ---- */
+$('vfile').onchange = async () => {
+  const f = $('vfile').files[0]; $('vfile').value = ''; if (!f) return;
+  $('voiceSt').textContent = '読み込み中…';
+  try {
+    voiceBuf = /\.json$/i.test(f.name) ? await renderVoiceJson(await f.text()) : await decodeAudioFile(await f.arrayBuffer());
+    voiceName = f.name; mixed = null;
+    if (!st.voices.length) st.voices = [{ at: 1, gain: 1 }];
+    drawVoices();
+    $('voiceSt').textContent = `${f.name}　${voiceBuf.duration.toFixed(2)} 秒`;
+    dirty = true;
+  } catch (e) { console.error(e); $('voiceSt').textContent = '読めなかった：' + (e.message || e); }
+};
+$('vhear').onclick = async () => {
+  if (!voiceBuf) return;
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') await actx.resume();
+  const s = actx.createBufferSource(); s.buffer = voiceBuf; s.connect(actx.destination); s.onended = () => s.disconnect(); s.start();
+};
+function drawVoices() {
+  const box = $('voiceList'); box.innerHTML = '';
+  st.voices.forEach((v, i) => {
+    const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = `<input type="number" min="0" step="0.1" value="${v.at}"> 秒に<input type="range" min="0" max="1.5" step="0.01" value="${v.gain}" style="flex:1;min-width:90px"><output>${Math.round(v.gain * 100)}%</output><button class="x">外す</button>`;
+    const [num, rg, out, x] = [d.querySelector('input[type=number]'), d.querySelector('input[type=range]'), d.querySelector('output'), d.querySelector('.x')];
+    num.oninput = () => { v.at = Math.max(0, +num.value || 0); dirty = true; };
+    rg.oninput = () => { v.gain = +rg.value; out.textContent = Math.round(v.gain * 100) + '%'; };
+    x.onclick = () => { st.voices.splice(i, 1); drawVoices(); dirty = true; };
+    box.appendChild(d);
+  });
+}
+$('voiceAdd').onclick = () => { const last = st.voices[st.voices.length - 1]; st.voices.push({ at: last ? +(last.at + 3).toFixed(1) : 1, gain: 1 }); drawVoices(); dirty = true; };
+
+/* ---- 写真 ---- */
+$('photo').onchange = async () => {
+  const f = $('photo').files[0]; $('photo').value = ''; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+  photo = img; st.bg.kind = 'photo'; sync.forEach(s => s()); drawBackground(st.bg, photo, aspectOf()); dirty = true;
+};
+
+/* ---- 書き出し ---- */
+let cancelled = false;
+$('cancel').onclick = () => { cancelled = true; };
+$('export').onclick = async () => {
+  if (playing) stopPlay(); stopPeek();
+  const [W, H] = ASPECTS[st.aspect];
+  const name = (st.text.name || 'tomarigi').replace(/[\\/:*?"<>|\s]+/g, '_');
+  $('dl').innerHTML = ''; cancelled = false;
+  $('export').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
+  const audio = await mixedAudio();
+  const codecs = await pickCodecs(W, H, FPS);
+  const comp = document.createElement('canvas'); comp.width = W; comp.height = H;
+  const cg = comp.getContext('2d'), tc = document.createElement('canvas'); tc.width = W; tc.height = H;
+  const prevRatio = renderer.getPixelRatio(), prevW = gl.width, prevH = gl.height;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false); drawBackground(st.bg, photo, W / H);
+  drawText(tc.getContext('2d'), W, H);
+  const drawFrame = (i, time) => { drawAt(time, W, H); cg.drawImage(gl, 0, 0, W, H); cg.drawImage(tc, 0, 0); return comp; };
+  let blob = null, kind = '';
+  try {
+    if (codecs.video) {
+      kind = `H.264・${codecs.audio ? (codecs.audio.name === 'aac' ? 'AAC' : 'Opus') : '音なし'}`;
+      $('outSt').textContent = `書き出し中（${kind}）`;
+      blob = await encodeMp4({ W, H, fps: FPS, frames: Math.round(st.len * FPS), drawFrame, audio, codecs,
+        onProgress: p => { $('prog').value = p; }, isCancelled: () => cancelled });
+    } else {
+      const type = pickRecorderType();
+      if (!type) throw new Error('このブラウザでは動画を作れない');
+      kind = type.startsWith('video/mp4') ? 'MP4（録画）' : 'WebM（録画）';
+      $('outSt').textContent = `書き出し中（${kind}・実時間）`;
+      blob = await recordRealtime(type, comp, drawFrame, audio);
+    }
+  } catch (e) { console.error(e); $('outSt').textContent = '書き出せなかった：' + (e.message || e); }
+  renderer.setPixelRatio(prevRatio); renderer.setSize(prevW / prevRatio, prevH / prevRatio, false); layout();
+  $('export').disabled = false; $('cancel').hidden = true; $('prog').hidden = true;
+  if (!blob) { if (cancelled) $('outSt').textContent = 'やめた'; return; }
+  const ext = blob.type.includes('webm') ? 'webm' : 'mp4', file = `${name}.${ext}`, url = URL.createObjectURL(blob);
+  $('outSt').textContent = `${kind}　${(blob.size / 1e6).toFixed(1)}MB` + (codecs.audio && codecs.audio.name === 'opus' ? '　音は Opus（SNS によっては受け付けない）' : '');
+  const a = document.createElement('a'); a.href = url; a.download = file; a.textContent = file + ' を保存'; $('dl').appendChild(a);
+  const fobj = new File([blob], file, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [fobj] })) { const b = document.createElement('button'); b.textContent = '共有'; b.onclick = () => navigator.share({ files: [fobj] }).catch(() => {}); $('dl').appendChild(b); }
+  window.__lastExport = { size: blob.size, type: blob.type, kind };
+};
+// 録画：実時間で描きながら、絵と音を MediaRecorder に
+async function recordRealtime(type, comp, drawFrame, audio) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }); await ctx.resume();
+  const dest = ctx.createMediaStreamDestination(), vs = comp.captureStream(FPS);
+  const stream = new MediaStream([...vs.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10e6 }), parts = [];
+  rec.ondataavailable = e => e.data.size && parts.push(e.data);
+  const done = new Promise(r => rec.onstop = r);
+  rec.start(250);
+  const t0 = ctx.currentTime + .1;
+  if (audio) { const s = ctx.createBufferSource(); s.buffer = audio; s.connect(dest); s.start(t0); }
+  await new Promise(res => { const step = () => { if (cancelled) return res(); const tt = ctx.currentTime - t0; if (tt >= st.len) return res(); drawFrame(0, Math.max(0, tt)); $('prog').value = Math.max(0, tt) / st.len; requestAnimationFrame(step); }; step(); });
+  rec.stop(); await done; ctx.close();
+  return cancelled ? null : new Blob(parts, { type: type.split(';')[0] });
+}
+
+/* ---- 設定の保存と読み込み ---- */
+$('saveSet').onclick = () => {
+  const blob = new Blob([JSON.stringify(st, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tomarigi_${(st.text.name || 'settei').replace(/[\\/:*?"<>|\s]+/g, '_')}.json`; a.click();
+};
+$('loadSet').onchange = async () => {
+  const f = $('loadSet').files[0]; $('loadSet').value = ''; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    for (const k of ['bird', 'perch', 'bg', 'cam', 'text']) if (o[k]) Object.assign(st[k], o[k]);
+    for (const k of ['light', 'aspect', 'len', 'singPart', 'reverb']) if (o[k] != null) st[k] = o[k];
+    for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
+    if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
+    $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
+    $('p_twig').checked = st.perch.twig; $('p_color').value = st.perch.color; $('bg_c1').value = st.bg.c1; $('bg_c2').value = st.bg.c2;
+    sync.forEach(s => s()); fillClipLists(); drawParts(); drawMoves(); drawVoices(); $('time').max = st.len;
+    rebuildPerch(); layout(); mixed = null;
+  } catch (e) { $('outSt').textContent = '設定を読めなかった'; }
+};
+
+/* ---- 始め ---- */
+rebuildPerch(); layout(); showTime(); fillClipLists(); drawParts(); drawMoves(); drawVoices();
+requestAnimationFrame(frame);
+window.__tomarigi = { st, get t() { return t; }, set t(v) { t = v; dirty = true; }, birdRoot, focus, segments, poseAt, clips: () => clips };

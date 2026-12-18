@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>とまり木 -tomarigi-</title>
+<style>
+:root{--paper:#f3efe6;--ink:#3b352d;--dim:#8a8172;--line:#d8cfbf;--accent:#b5763a;--panel:#fbf8f2}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",sans-serif;font-size:14px}
+body{min-height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:baseline;gap:.6em;padding:10px 16px 4px}
+header h1{font-size:1.05rem;letter-spacing:.2em;margin:0;font-weight:600}
+header small{color:var(--dim);letter-spacing:.1em}
+#stageWrap{display:flex;justify-content:center;padding:6px 16px 0}
+#stage{position:relative;background:#ddd;box-shadow:0 2px 12px rgba(60,50,40,.18);touch-action:none}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#over{pointer-events:none}
+#bar{display:flex;align-items:center;gap:8px;padding:8px 16px}
+#bar input[type=range]{flex:1}
+#tlab{font-variant-numeric:tabular-nums;color:var(--dim);min-width:6.5em;text-align:right;font-size:.85rem}
+nav{display:flex;gap:2px;overflow-x:auto;padding:0 12px;border-bottom:1px solid var(--line)}
+nav button{flex:none;border:0;background:none;padding:9px 12px;color:var(--dim);font-size:.9rem;border-bottom:2px solid transparent}
+nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
+main{flex:1;padding:10px 16px 28px;background:var(--panel)}
+section{display:none}
+section.on{display:block}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0;flex-wrap:wrap}
+.row > label:first-child{min-width:5.5em;color:var(--dim)}
+.row input[type=range]{flex:1;min-width:120px}
+.row output{min-width:3.5em;text-align:right;font-variant-numeric:tabular-nums;color:var(--dim);font-size:.85rem}
+button,.btn{font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+button.main{border-color:var(--accent);color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:6px 11px;background:#fff}
+.seg button.on{background:var(--ink);color:#fff}
+input[type=text],input[type=number],select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+input[type=number]{width:5.5em}
+input[type=color]{width:42px;height:30px;border:1px solid var(--line);border-radius:6px;padding:0;background:#fff}
+input[type=file]{display:none}
+.list{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.item .x{margin-left:auto;padding:4px 9px}
+.note{color:var(--dim);font-size:.82rem;line-height:1.6;margin:6px 0}
+.st{color:var(--dim);font-size:.85rem;min-height:1.4em}
+progress{width:100%;height:10px}
+#dl a{color:var(--accent)}
+h3{font-size:.85rem;font-weight:600;color:var(--dim);letter-spacing:.1em;margin:14px 0 4px}
+h3:first-child{margin-top:4px}
+.item input[type=text]{width:6.5em}
+.item input[type=number]{width:4.6em}
+.item button.on{background:var(--ink);color:#fff}
+</style>
+</head>
+<body>
+<header><h1>とまり木</h1><small>tomarigi</small></header>
+<div id="stageWrap"><div id="stage"><canvas id="gl"></canvas><canvas id="over"></canvas></div></div>
+<div id="bar"><button id="play">再生</button><input id="time" type="range" min="0" max="12" step="0.01" value="0"><span id="tlab">0.0 / 12.0 秒</span></div>
+<nav>
+  <button data-t="bird" class="on">鳥</button><button data-t="perch">とまり木</button><button data-t="bg">背景</button>
+  <button data-t="cam">カメラ</button><button data-t="move">動き</button><button data-t="voice">声</button><button data-t="out">書き出し</button>
+</nav>
+<main>
+<section id="t-bird" class="on">
+  <div class="row"><label class="btn" for="fbx">モデルを開く</label><input id="fbx" type="file" accept=".fbx,image/*" multiple><span class="st" id="birdSt"></span></div>
+  <p class="note">FBX と、その画像（テクスチャ）をまとめて選ぶ。画像はファイル名で貼る。</p>
+  <div class="row"><label>向き</label><input id="b_yaw" type="range" min="-180" max="180" step="1" value="0"><output></output></div>
+  <div class="row"><label>足の高さ</label><input id="b_lift" type="range" min="-0.1" max="0.1" step="0.002" value="0"><output></output></div>
+</section>
+<section id="t-perch">
+  <div class="row"><label>太さ</label><input id="p_thick" type="range" min="0.03" max="0.3" step="0.005" value="0.09"><output></output></div>
+  <div class="row"><label>反り</label><input id="p_bend" type="range" min="-0.6" max="0.6" step="0.01" value="0.12"><output></output></div>
+  <div class="row"><label>長さ</label><input id="p_len" type="range" min="1" max="6" step="0.05" value="3.2"><output></output></div>
+  <div class="row"><label>乗る位置</label><input id="p_at" type="range" min="-1" max="1" step="0.01" value="0"><output></output></div>
+  <div class="row"><label>小枝</label><input id="p_twig" type="checkbox" checked><label>色</label><input id="p_color" type="color" value="#ffffff"></div>
+</section>
+<section id="t-bg">
+  <div class="row"><label>背景</label><span class="seg" id="bgKind"><button data-k="color">色</button><button data-k="grad" class="on">グラデーション</button><button data-k="photo">写真</button></span></div>
+  <div class="row"><label>色</label><input id="bg_c1" type="color" value="#dfe8ee"><input id="bg_c2" type="color" value="#f4efe2"></div>
+  <div class="row"><label class="btn" for="photo">写真を開く</label><input id="photo" type="file" accept="image/*"></div>
+  <div class="row"><label>ぼかし</label><input id="bg_blur" type="range" min="1" max="40" step="1" value="12"><output></output></div>
+  <div class="row"><label>明るさ</label><input id="bg_bright" type="range" min="0.5" max="1.5" step="0.01" value="1"><output></output></div>
+  <div class="row"><label>光</label><span class="seg" id="light"><button data-k="morning" class="on">朝</button><button data-k="noon">昼</button><button data-k="evening">夕</button></span></div>
+</section>
+<section id="t-cam">
+  <div class="row"><label>構図</label><span class="seg" id="camPreset"><button data-k="side">横</button><button data-k="diag" class="on">斜め</button><button data-k="close">寄り</button></span></div>
+  <div class="row"><label>向き</label><input id="c_yaw" type="range" min="-180" max="180" step="1" value="35"><output></output></div>
+  <div class="row"><label>高さ</label><input id="c_pitch" type="range" min="-15" max="60" step="1" value="8"><output></output></div>
+  <div class="row"><label>距離</label><input id="c_dist" type="range" min="0.6" max="8" step="0.05" value="2.8"><output></output></div>
+  <div class="row"><label>回り込み</label><input id="c_orbit" type="range" min="0" max="120" step="1" value="0"><output></output></div>
+  <p class="note">回り込み：動画の頭から終わりまでに、カメラが鳥のまわりを回る角度。</p>
+</section>
+<section id="t-move">
+  <h3>区切り</h3>
+  <div class="row"><label>素材を見る</label><select id="peekClip"></select><input id="peekT" type="range" min="0" max="1" step="0.01" value="0"><output id="peekO"></output></div>
+  <div class="list" id="partList"></div>
+  <div class="row"><button id="partAdd">区切りを足す</button></div>
+  <p class="note">一本の素材に、止まる・跳ぶなどが続けて入っている時は、秒で区切って名前を付ける。</p>
+  <h3>並び</h3>
+  <div class="list" id="moveList"></div>
+  <div class="row"><button id="moveAdd">動きを足す</button></div>
+  <p class="note">動きは、その秒から次の動きまで続く。</p>
+</section>
+<section id="t-voice">
+  <div class="row"><label class="btn" for="vfile">声を開く</label><input id="vfile" type="file" accept=".json,audio/*,.wav,.m4a,.mp3"><span class="st" id="voiceSt"></span><button id="vhear">聞く</button></div>
+  <p class="note">鳥の声（torinokoe）の JSON か、録った音のファイル。</p>
+  <div class="list" id="voiceList"></div>
+  <div class="row"><button id="voiceAdd">声を足す</button></div>
+  <div class="row"><label>鳴く動き</label><select id="singPart"><option value="">そのまま</option></select></div>
+  <div class="row"><label>響き</label><input id="v_rev" type="range" min="0" max="1" step="0.01" value="0.15"><output></output></div>
+</section>
+<section id="t-out">
+  <div class="row"><label>形</label><span class="seg" id="aspect"><button data-k="9:16" class="on">縦 9:16</button><button data-k="1:1">正方形</button><button data-k="16:9">横 16:9</button></span></div>
+  <div class="row"><label>長さ</label><input id="o_len" type="range" min="3" max="30" step="0.5" value="12"><output></output></div>
+  <div class="row"><label>名前</label><input id="tx_name" type="text" placeholder="和名" size="12"><label><input id="tx_show" type="checkbox" checked> 文字を入れる</label></div>
+  <div class="row"><label>作者</label><input id="tx_credit" type="text" value="©丘芽美湖" size="14"></div>
+  <div class="row"><button id="export" class="main">MP4 に書き出す</button><button id="cancel" hidden>やめる</button></div>
+  <progress id="prog" value="0" max="1" hidden></progress>
+  <div class="st" id="outSt"></div>
+  <div class="row" id="dl"></div>
+  <div class="row"><button id="saveSet">設定を保存</button><label class="btn" for="loadSet">設定を開く</label><input id="loadSet" type="file" accept=".json"></div>
+  <p class="note">設定にモデル・声・写真は入らない。開いた後に開き直す。</p>
+</section>
+</main>
+<script type="module">/*APP*/</script>
+</body>
+</html>
