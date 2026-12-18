@@ -149,7 +149,7 @@ function plinthParts() {
 export function buildPerch(p) {
   for (const c of [...perch.children]) { perch.remove(c); c.geometry.dispose(); }
   if (p.kind !== 'branch') {
-    for (const o of plinthParts()) perch.add(o);
+    if (p.kind !== 'none') for (const o of plinthParts()) perch.add(o);   // none：何も置かない（鳥だけ）
     perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0);
     return;
   }
