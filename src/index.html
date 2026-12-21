@@ -70,7 +70,8 @@ h3:first-child{margin-top:4px}
   <div class="row"><label>足の高さ</label><input id="b_lift" type="range" min="-0.1" max="0.1" step="0.002" value="0"><output></output></div>
 </section>
 <section id="t-perch">
-  <div class="row"><label>種類</label><span class="seg" id="perchKind"><button data-k="plinth" class="on">台座</button><button data-k="branch">枝</button><button data-k="none">無し</button></span></div>
+  <div class="row"><label>種類</label><span class="seg" id="perchKind"><button data-k="plinth" class="on">台座</button><button data-k="branch">枝</button><button data-k="model">モデル</button><button data-k="none">無し</button></span></div>
+  <div class="row modelOnly"><label class="btn" for="pfbx">とまり木を開く</label><input id="pfbx" type="file" multiple><span class="st" id="perchSt"></span></div>
   <div class="row branchOnly"><label>太さ</label><input id="p_thick" type="range" min="0.03" max="0.3" step="0.005" value="0.09"><output></output></div>
   <div class="row branchOnly"><label>反り</label><input id="p_bend" type="range" min="-0.6" max="0.6" step="0.01" value="0.12"><output></output></div>
   <div class="row branchOnly"><label>長さ</label><input id="p_len" type="range" min="1" max="6" step="0.05" value="3.2"><output></output></div>

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
 import { applyLook, updatePaint } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
@@ -191,8 +191,21 @@ sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(
 const lookTone = () => { renderer.toneMapping = st.look === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
 sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); lookTone(); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
-sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); rebuildPerch(); }));
-document.querySelectorAll('.branchOnly').forEach(e => e.hidden = st.perch.kind !== 'branch');
+const perchRows = k => { document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); document.querySelectorAll('.modelOnly').forEach(e => e.hidden = k !== 'model'); };
+sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; perchRows(k); rebuildPerch(); }));
+perchRows(st.perch.kind);
+// Maya で作ったとまり木（FBX と、一緒に選んだ画像。鳥の root を原点に置いて作る）
+$('pfbx').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  const f = fs.find(x => /\.fbx$/i.test(x.name)), imgs = fs.filter(x => x !== f);
+  if (!f) { $('perchSt').textContent = 'FBX が選ばれていない'; return; }
+  $('perchSt').textContent = '読み込み中…';
+  try {
+    const r = await loadPerch(f, imgs);
+    st.perch.kind = 'model'; sync.forEach(s => s()); perchRows('model'); rebuildPerch();
+    $('perchSt').textContent = f.name + (r.maps.length ? '　画像 ' + r.maps.join('・') : '');
+  } catch (err) { console.error(err); $('perchSt').textContent = '読めなかった：' + (err.message || err); }
+};
 sync.push(seg('aspect', () => st.aspect, k => { st.aspect = k; layout(); }));
 
 function rebuildPerch() { buildPerch(st.perch); seatBird(st.bird); setLight(st.light); dirty = true; }
@@ -211,7 +224,7 @@ $('fbx').onchange = async () => {
   $('birdSt').textContent = '読み込み中…';
   try {
     const r = await loadBird(f, imgs);
-    seatBird(st.bird); setLight(st.light); applyLook(bird, st.look, renderer, rawSpan); lookTone();
+    rebuildPerch(); applyLook(bird, st.look, renderer, rawSpan); lookTone();   // (とまり木のモデルは鳥と同じ倍率なので、鳥が変わったら作り直す)
     fitParts(r.clips);
     fillClipLists(); drawParts(); drawMoves();
     $('birdSt').textContent = `${f.name}　動き ${r.clips.length}` + (imgs.length ? `　画像 ${r.maps.length} / ${imgs.length} 枚を貼った` : '');
