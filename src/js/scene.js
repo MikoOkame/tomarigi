@@ -311,6 +311,17 @@ export function poseAt(segs, t, fade = .35) {
 // 素材の中のある秒の姿勢（区切りを探す時）
 /* ---- 目の表情：目の画像は 4×4 のマス（N の tex_bird_eye_01、2000px で一マス 500px）。目のメッシュは左上のマスを指している。
    cell 0〜15（左上から右へ、行ごと）に、絵をずらして切り替える ---- */
+// 足が何種類か入っている時（12/21、N の v2：foot_01 フィンチの前指 3 本、foot_02 前指 2 本）、一つだけ出す
+export function footNames() {
+  const a = []; if (bird) bird.traverse(o => { if (o.isMesh && /foot|leg/i.test(o.name)) a.push(o.name); });
+  return [...new Set(a)].sort();
+}
+export function setFoot(name) {
+  if (!bird) return;
+  const all = footNames(); if (all.length < 2) return;
+  const pick = all.includes(name) ? name : all[all.length - 1];
+  bird.traverse(o => { if (o.isMesh && /foot|leg/i.test(o.name)) o.visible = o.name === pick; });
+}
 export function setEye(cell) {
   if (!bird) return;
   const c = cell % 4, r = Math.floor(cell / 4);
