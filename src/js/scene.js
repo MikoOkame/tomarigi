@@ -144,7 +144,13 @@ function plinthParts() {
 }
 
 export function buildPerch(p) {
-  for (const c of [...perch.children]) { perch.remove(c); c.geometry.dispose(); }
+  for (const c of [...perch.children]) { perch.remove(c); if (c !== perchObj) c.geometry.dispose(); }
+  perch.userData.exact = false;
+  if (p.kind === 'model') {                    // Maya のとまり木：原点に鳥の root
+    if (perchObj) { perchObj.scale.setScalar(1 / rawSpan); perch.add(perchObj); }
+    perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0); perch.userData.exact = true;
+    return;
+  }
   if (p.kind !== 'branch') {
     if (p.kind !== 'none') for (const o of plinthParts()) perch.add(o);   // none：何も置かない（鳥だけ）
     perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0);
@@ -173,6 +179,43 @@ export const birdRoot = new THREE.Group(); scene.add(birdRoot);
 export let bird = null, mixer = null, clips = [], rawSpan = 1;
 let actions = {}, actionsB = {}, baseBox = null;   // actionsB：同じ素材の別の区切りへ溶かす時の二つ目
 export const focus = new THREE.Vector3(0, .5, 0);
+
+// 羽結びの木の皮・葉（とまり木の FBX が同じ名前の画像を指していて、それが選ばれていない時に使う）
+import barkJpg from '../tex/tex_bark_01.jpg';
+import leafJpg from '../tex/tex_leaf_01.jpg';
+const BUILTIN_TEX = { tex_bark_01: barkJpg, tex_leaf_01: leafJpg };
+
+/* ---- とまり木：Maya で作った FBX。鳥の root を原点に置いて作ってあるので、鳥はその原点に乗せる（12/21、N）。
+   単位は鳥の FBX と同じなので、鳥と同じ倍率（1 / rawSpan）で縮める ---- */
+let perchObj = null;
+export const hasPerchModel = () => !!perchObj;
+export async function loadPerch(fbxFile, imageFiles) {
+  const urls = {};
+  for (const f of imageFiles) urls[f.name.toLowerCase()] = URL.createObjectURL(f);
+  const manager = new THREE.LoadingManager(), used = new Set();
+  manager.setURLModifier(u => {
+    const base = decodeURIComponent(u.split(/[\\/]/).pop() || '').toLowerCase(), stem = base.replace(/\.[^.]+$/, '');
+    if (urls[base]) { used.add(base); return urls[base]; }
+    const hit = Object.keys(urls).find(k => k.replace(/\.[^.]+$/, '') === stem);
+    if (hit) { used.add(hit); return urls[hit]; }
+    if (BUILTIN_TEX[stem]) { used.add(stem + '（内蔵）'); return BUILTIN_TEX[stem]; }
+    return u;
+  });
+  const obj = new FBXLoader(manager).parse(await fbxFile.arrayBuffer(), '');
+  await new Promise(res => { let done = false; manager.onLoad = () => { if (!done) { done = true; res(); } }; setTimeout(() => { if (!done) { done = true; res(); } }, 1500); });
+  obj.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    for (const m of [].concat(o.material)) {
+      if (m.isMeshPhongMaterial) { m.shininess = 6; m.specular && m.specular.setScalar(.06); }
+      if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.color && m.color.set(0xffffff); }
+      if (m.alphaMap) { m.alphaMap = null; m.transparent = true; m.alphaTest = .02; }
+      m.needsUpdate = true;
+    }
+  });
+  perchObj = obj;
+  return { maps: [...used] };
+}
 
 export async function loadBird(fbxFile, imageFiles) {
   const urls = {};
@@ -239,7 +282,8 @@ export function seatBird(b) {
   if (!bird || !baseBox) return;
   const mid = perch.userData.mid || new THREE.Vector3();
   const cx = (baseBox.min.x + baseBox.max.x) / 2, cz = (baseBox.min.z + baseBox.max.z) / 2;
-  birdRoot.position.set(mid.x - cx, perchTopY - baseBox.min.y + (b.lift || 0), mid.z - cz);
+  if (perch.userData.exact) birdRoot.position.set(0, b.lift || 0, 0);   // Maya で置いたとおり（鳥の原点＝とまり木の原点）
+  else birdRoot.position.set(mid.x - cx, perchTopY - baseBox.min.y + (b.lift || 0), mid.z - cz);
   birdRoot.rotation.y = (b.yaw || 0) * Math.PI / 180;
   focus.set(mid.x, perchTopY + .5, mid.z);
 }
