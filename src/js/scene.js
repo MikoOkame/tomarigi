@@ -61,54 +61,9 @@ export function drawBackground(bg, photo, aspect) {
   bgTex.needsUpdate = true;
 }
 
-/* ---- とまり木：コードで作る枝（ゆるく曲がった枝、根元から先へ細る、樹皮の絵、小枝） ---- */
-function barkTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#8a6a52'; g.fillRect(0, 0, 256, 512);
-  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 260; i++) {              // 縦の筋（枝に沿う樹皮の割れ目）
-    const x = r() * 256, w = 1 + r() * 3, y = r() * 512, h = 30 + r() * 160, v = r();
-    g.fillStyle = v < .5 ? `rgb(${92 + r() * 20 | 0},${68 + r() * 14 | 0},${52 + r() * 10 | 0})` : `rgb(${150 + r() * 25 | 0},${124 + r() * 20 | 0},${100 + r() * 14 | 0})`;
-    g.fillRect(x, y, w, h); g.fillRect(x, y - 512, w, h);
-  }
-  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(70,52,40,.5)`; const x = r() * 256, y = r() * 512; g.fillRect(x, y, 6 + r() * 10, 2); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-const barkTex = barkTexture();
-const perchMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: .92, metalness: 0 });
 export const perch = new THREE.Group(); scene.add(perch);
 export let perchTopY = 0;
 
-// 枝の中心の線：x が左右（-len/2..len/2）、bend で上へ反る、少しうねる
-function branchCurve(len, bend, seed) {
-  const pts = [];
-  for (let i = 0; i <= 8; i++) {
-    const u = i / 8, x = (u - .5) * len;
-    const y = -bend * Math.pow(2 * u - 1, 2) * len * .25 + Math.sin(u * 5 + seed) * .012 * len;
-    const z = Math.sin(u * 3.7 + seed * 2) * .03 * len;
-    pts.push(new THREE.Vector3(x, y, z));
-  }
-  return new THREE.CatmullRomCurve3(pts);
-}
-// 太さが変わる管（taper：u→太さの倍率）
-function taperTube(curve, r0, taper, segs = 64, radial = 14) {
-  const g = new THREE.TubeGeometry(curve, segs, 1, radial, false);
-  const P = g.attributes.position, frames = curve.computeFrenetFrames(segs, false), v = new THREE.Vector3();
-  for (let i = 0; i <= segs; i++) {
-    const u = i / segs, c = curve.getPointAt(u), k = r0 * taper(u);
-    for (let j = 0; j <= radial; j++) {
-      const idx = i * (radial + 1) + j;
-      v.fromBufferAttribute(P, idx).sub(c).multiplyScalar(k).add(c);
-      P.setXYZ(idx, v.x, v.y, v.z);
-    }
-  }
-  P.needsUpdate = true; g.computeVertexNormals();
-  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 2, uv.getX(i) * curve.getLength() / (r0 * 6.3) * .5);
-  return g;
-}
 /* ---- 台座（暫定、12/18 N：枝の見栄えが悪いので、Maya のとまり木ができるまで）。モデルチェックの台座と同じ作り（年輪の天板・木目の側面）。
    モデルチェックは鳥を 2 の箱に合わせる。こちらは高さ 1 なので、半分の大きさ ---- */
 function rng(seed) { return () => ((seed = Math.imul(seed ^ seed >>> 15, seed | 1) ^ (seed + Math.imul(seed ^ seed >>> 7, seed | 61))) >>> 0) / 4294967296; }
@@ -144,34 +99,17 @@ function plinthParts() {
 }
 
 export function buildPerch(p) {
-  for (const c of [...perch.children]) { perch.remove(c); if (c !== perchObj) c.geometry.dispose(); }
+  for (const c of [...perch.children]) { perch.remove(c); if (c !== perchObj && c !== treeObj) c.geometry.dispose(); }
   perch.userData.exact = false;
-  if (p.kind === 'model') {                    // Maya のとまり木：原点に鳥の root
-    if (perchObj) { perchObj.scale.setScalar(1 / rawSpan); perch.add(perchObj); }
+  // tree：N の木（src/model/perch.fbx、HTML に入れてある）／model：「とまり木を開く」で選んだ FBX。どちらも原点に鳥の root
+  if (p.kind === 'tree' || p.kind === 'model') {
+    const o = p.kind === 'tree' ? treeObj : perchObj;
+    if (o) { o.scale.setScalar(1 / rawSpan); perch.add(o); }
     perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0); perch.userData.exact = true;
     return;
   }
-  if (p.kind !== 'branch') {
-    if (p.kind !== 'none') for (const o of plinthParts()) perch.add(o);   // none：何も置かない（鳥だけ）
-    perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0);
-    return;
-  }
-  const len = p.len, r0 = p.thick / 2, curve = branchCurve(len, p.bend, 1.3);
-  const main = new THREE.Mesh(taperTube(curve, r0, u => 1.15 - .45 * u), perchMat);
-  main.castShadow = main.receiveShadow = true; perch.add(main);
-  if (p.twig) {                                // 小枝：右寄りから斜め上へ二本
-    for (const [u0, ang, l] of [[.72, .9, .45], [.3, -2.3, .35]]) {
-      const a = curve.getPointAt(u0), d = new THREE.Vector3(Math.cos(ang) * .6, .55, Math.sin(ang) * .5).normalize();
-      const pts = [a.clone(), a.clone().addScaledVector(d, l * len * .25), a.clone().addScaledVector(d, l * len * .5).add(new THREE.Vector3(0, .02 * len, 0))];
-      const t = new THREE.Mesh(taperTube(new THREE.CatmullRomCurve3(pts), r0 * .45, u => 1 - .75 * u, 24, 10), perchMat);
-      t.castShadow = t.receiveShadow = true; perch.add(t);
-    }
-  }
-  perchMat.color.set(p.color || '#ffffff');
-  // 鳥が乗る所（真ん中の上の面）
-  const mid = curve.getPointAt(.5 + (p.at || 0) * .4);
-  perchTopY = mid.y + r0 * (1.15 - .45 * (.5 + (p.at || 0) * .4));
-  perch.userData.mid = mid;
+  if (p.kind !== 'none') for (const o of plinthParts()) perch.add(o);   // none：何も置かない（鳥だけ）
+  perchTopY = 0; perch.userData.mid = new THREE.Vector3(0, 0, 0);
 }
 
 /* ---- 鳥：FBX と、一緒に選んだ画像（名前で突き合わせて貼る） ---- */
@@ -190,6 +128,14 @@ const BUILTIN_TEX = { tex_bark_01: barkJpg, tex_leaf_01: leafJpg };
 let perchObj = null;
 export const hasPerchModel = () => !!perchObj;
 export async function loadPerch(fbxFile, imageFiles) {
+  const r = await readPerch(await fbxFile.arrayBuffer(), imageFiles);
+  perchObj = r.obj; return { maps: r.maps };
+}
+// N の木（12/21：コードで作っていた枝と入れ替え）。最初に一度だけ読んでおく
+import treeFbx from '../model/perch.fbx';
+let treeObj = null;
+export const treeReady = readPerch(treeFbx.buffer.slice(treeFbx.byteOffset, treeFbx.byteOffset + treeFbx.byteLength), []).then(r => { treeObj = r.obj; });
+async function readPerch(ab, imageFiles) {
   const urls = {};
   for (const f of imageFiles) urls[f.name.toLowerCase()] = URL.createObjectURL(f);
   const manager = new THREE.LoadingManager(), used = new Set();
@@ -201,7 +147,7 @@ export async function loadPerch(fbxFile, imageFiles) {
     if (BUILTIN_TEX[stem]) { used.add(stem + '（内蔵）'); return BUILTIN_TEX[stem]; }
     return u;
   });
-  const obj = new FBXLoader(manager).parse(await fbxFile.arrayBuffer(), '');
+  const obj = new FBXLoader(manager).parse(ab, '');
   await new Promise(res => { let done = false; manager.onLoad = () => { if (!done) { done = true; res(); } }; setTimeout(() => { if (!done) { done = true; res(); } }, 1500); });
   obj.traverse(o => {
     if (!o.isMesh) return;
@@ -213,8 +159,7 @@ export async function loadPerch(fbxFile, imageFiles) {
       m.needsUpdate = true;
     }
   });
-  perchObj = obj;
-  return { maps: [...used] };
+  return { obj, maps: [...used] };
 }
 
 export async function loadBird(fbxFile, imageFiles) {

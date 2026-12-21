@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, footNames, setFoot, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, footNames, setFoot, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
 import { applyLook, updatePaint } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
@@ -14,7 +14,7 @@ const FPS = 30;
 const st = {
   v: 2,
   bird: { yaw: 0, lift: 0 },
-  perch: { kind: 'plinth', thick: .09, bend: .12, len: 3.2, at: 0, twig: true, color: '#ffffff' },
+  perch: { kind: 'plinth' },   // plinth 台座・tree N の木・model 開いた FBX・none 無し
   bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 1, bright: 1 },
   light: { color: '#fff1e0', shadow: '#a9b2c8', power: 2.4, yaw: -45, pitch: 40 },
   foot: '',                        // 足が何種類か入っている時、出す一つ（メッシュの名前。空なら名前順で最後）
@@ -163,9 +163,6 @@ const deg = v => Math.round(v) + '°', f2 = v => v.toFixed(2), pc = v => Math.ro
 const sync = [];
 sync.push(bindRange('b_yaw', () => st.bird.yaw, v => { st.bird.yaw = v; seatBird(st.bird); }, deg));
 sync.push(bindRange('b_lift', () => st.bird.lift, v => { st.bird.lift = v; seatBird(st.bird); }, f2));
-for (const k of ['thick', 'bend', 'len', 'at']) sync.push(bindRange('p_' + k, () => st.perch[k], v => { st.perch[k] = v; rebuildPerch(); }, f2));
-$('p_twig').onchange = () => { st.perch.twig = $('p_twig').checked; rebuildPerch(); };
-$('p_color').oninput = () => { st.perch.color = $('p_color').value; rebuildPerch(); };
 for (const k of ['power', 'yaw', 'pitch']) sync.push(bindRange('l_' + k, () => st.light[k], v => { st.light[k] = v; setLight(st.light); }, k === 'power' ? f2 : deg));
 $('l_color').oninput = () => { st.light.color = $('l_color').value; setLight(st.light); dirty = true; };
 $('l_shadow').oninput = () => { st.light.shadow = $('l_shadow').value; setLight(st.light); dirty = true; };
@@ -192,8 +189,8 @@ sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(
 const lookTone = () => { renderer.toneMapping = st.look === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
 sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); lookTone(); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
-const perchRows = k => { document.querySelectorAll('.branchOnly').forEach(e => e.hidden = k !== 'branch'); document.querySelectorAll('.modelOnly').forEach(e => e.hidden = k !== 'model'); };
-sync.push(seg('perchKind', () => st.perch.kind || 'branch', k => { st.perch.kind = k; perchRows(k); rebuildPerch(); }));
+const perchRows = k => { document.querySelectorAll('.modelOnly').forEach(e => e.hidden = k !== 'model'); };
+sync.push(seg('perchKind', () => st.perch.kind || 'plinth', k => { st.perch.kind = k; perchRows(k); rebuildPerch(); }));
 perchRows(st.perch.kind);
 // Maya で作ったとまり木（FBX と、一緒に選んだ画像。鳥の root を原点に置いて作る）
 $('pfbx').onchange = async e => {
@@ -459,13 +456,15 @@ $('loadSet').onchange = async () => {
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
-    $('p_twig').checked = st.perch.twig; $('p_color').value = st.perch.color; $('bg_c1').value = st.bg.c1; $('bg_c2').value = st.bg.c2;
+    if (st.perch.kind === 'branch') st.perch.kind = 'tree';   // (前のコードの枝は 12/21 に N の木と入れ替えた)
+    $('bg_c1').value = st.bg.c1; $('bg_c2').value = st.bg.c2;
     sync.forEach(s => s()); fillClipLists(); drawParts(); drawMoves(); drawVoices(); drawEyes(); $('time').max = st.len;
     rebuildPerch(); layout(); mixed = null;
   } catch (e) { $('outSt').textContent = '設定を読めなかった'; }
 };
 
 /* ---- 始め ---- */
+treeReady.then(() => { if (st.perch.kind === 'tree') rebuildPerch(); });
 rebuildPerch(); layout(); showTime(); fillClipLists(); drawParts(); drawMoves(); drawVoices(); drawEyes();
 requestAnimationFrame(frame);
 window.__tomarigi = { st, get t() { return t; }, set t(v) { t = v; dirty = true; }, birdRoot, focus, segments, poseAt, clips: () => clips };
