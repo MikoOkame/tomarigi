@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, footNames, setFoot, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, partGroups, setPick, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
 import { applyLook, updatePaint } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
@@ -17,7 +17,7 @@ const st = {
   perch: { kind: 'plinth' },   // plinth 台座・tree N の木・model 開いた FBX・none 無し
   bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 1, bright: 1 },
   light: { color: '#fff1e0', shadow: '#a9b2c8', power: 2.4, yaw: -45, pitch: 40 },
-  foot: '',                        // 足が何種類か入っている時、出す一つ（メッシュの名前。空なら名前順で最後）
+  pick: {},                        // 部位の作り分け：{body: 'body_01', crest: '', beak: 'beak_01', foot: 'foot_01'}（'' は出さない）
   look: 'normal',                  // 見た目：normal・water・toon・metal
   cam: { yaw: 35, pitch: 8, dist: 5.6, orbit: 0 },
   aspect: '9:16', len: 12,
@@ -223,7 +223,7 @@ $('fbx').onchange = async () => {
   try {
     const r = await loadBird(f, imgs);
     rebuildPerch(); applyLook(bird, st.look, renderer, rawSpan); lookTone();   // (とまり木のモデルは鳥と同じ倍率なので、鳥が変わったら作り直す)
-    drawFeet();
+    drawPicks();
     fitParts(r.clips);
     fillClipLists(); drawParts(); drawMoves();
     $('birdSt').textContent = `${f.name}　動き ${r.clips.length}` + (imgs.length ? `　画像 ${r.maps.length} / ${imgs.length} 枚を貼った` : '');
@@ -231,14 +231,26 @@ $('fbx').onchange = async () => {
   } catch (e) { console.error(e); $('birdSt').textContent = '読めなかった：' + (e.message || e); }
 };
 
-// 足の切り替え：名前に foot・leg が付くメッシュが二つ以上ある時だけ出す。札は名前の末尾の番号
-function drawFeet() {
-  const n = footNames(), row = $('footRow');
-  row.hidden = n.length < 2; if (n.length < 2) return;
-  if (!n.includes(st.foot)) st.foot = n[n.length - 1];
-  $('foot').innerHTML = n.map(k => `<button data-k="${esc(k)}"${k === st.foot ? ' class="on"' : ''}>${esc((k.match(/(\d+)\s*$/) || [, k])[1])}</button>`).join('');
-  $('foot').querySelectorAll('button').forEach(b => b.onclick = () => { st.foot = b.dataset.k; drawFeet(); dirty = true; });
-  setFoot(st.foot);
+// 部位の作り分け。札の名前は N の表（12/23）。表に無い番号はそのまま出す
+const PICK = {
+  body: ['体', { '01': 'ノーマル', '02': '羽長め', '03': 'つばめ', '04': 'エナガ' }],
+  crest: ['冠羽', { '01': '冠羽' }],
+  beak: ['くちばし', { '01': 'フィンチ', '02': 'インコ', '03': 'カワセミ' }],
+  foot: ['足', { '01': '3：1', '02': '2：2', '03': '2：1' }],
+};
+function drawPicks() {
+  const g = partGroups(), box = $('pickRows'); box.innerHTML = '';
+  for (const k of Object.keys(g)) {
+    const names = g[k], [label, tags] = PICK[k] || [k, {}], num = n => n.match(/(\d+)$/)[1];
+    const one = names.length === 1;
+    if (!(k in st.pick) || (st.pick[k] && !names.includes(st.pick[k]))) st.pick[k] = one ? '' : names[0];
+    const opts = one ? [['', 'OFF'], [names[0], 'ON']] : names.map(n => [n, tags[num(n)] || num(n)]);
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<label>${esc(label)}</label><span class="seg">${opts.map(([v, t]) => `<button data-k="${esc(v)}"${v === st.pick[k] ? ' class="on"' : ''}>${esc(t)}</button>`).join('')}</span>`;
+    row.querySelectorAll('button').forEach(b => b.onclick = () => { st.pick[k] = b.dataset.k; drawPicks(); dirty = true; });
+    box.appendChild(row);
+  }
+  setPick(st.pick);
 }
 
 /* ---- 区切りと並び ---- */
@@ -451,8 +463,8 @@ $('loadSet').onchange = async () => {
     const o = JSON.parse(await f.text());
     for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
     if (o.light && typeof o.light === 'object') Object.assign(st.light, o.light);
-    for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look', 'foot']) if (o[k] != null) st[k] = o[k];
-    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan); lookTone(); drawFeet();
+    for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look']) if (o[k] != null) st[k] = o[k];
+    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan); lookTone(); if (o.pick) st.pick = o.pick; drawPicks();
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
@@ -467,4 +479,4 @@ $('loadSet').onchange = async () => {
 treeReady.then(() => { if (st.perch.kind === 'tree') rebuildPerch(); });
 rebuildPerch(); layout(); showTime(); fillClipLists(); drawParts(); drawMoves(); drawVoices(); drawEyes();
 requestAnimationFrame(frame);
-window.__tomarigi = { st, get t() { return t; }, set t(v) { t = v; dirty = true; }, birdRoot, focus, segments, poseAt, clips: () => clips };
+window.__tomarigi = { st, get t() { return t; }, set t(v) { t = v; dirty = true; }, birdRoot, focus, segments, poseAt, clips: () => clips, drawPicks };
