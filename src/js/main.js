@@ -237,14 +237,18 @@ const PICK = {
   crest: ['冠羽', { '01': '冠羽' }],
   beak: ['くちばし', { '01': 'フィンチ', '02': 'インコ', '03': 'カワセミ' }],
   foot: ['足', { '01': '3：1', '02': '2：2', '03': '2：1' }],
+  key: ['ぜんまい', { '01': 'ぜんまい' }],
 };
+/* 体・くちばし・足は必ずどれか一つ。それ以外（冠羽・ぜんまい・これから足す花飾りやリボンなどの付属物）は OFF も選べ、初めは OFF（12/23、N：メカ以外にぜんまいはおかしい） */
+const MUST = ['body', 'beak', 'foot'];
 function drawPicks() {
   const g = partGroups(), box = $('pickRows'); box.innerHTML = '';
-  for (const k of Object.keys(g)) {
+  const order = Object.keys(g).sort((a, b) => (MUST.includes(a) ? MUST.indexOf(a) : 9) - (MUST.includes(b) ? MUST.indexOf(b) : 9));   /* 体・くちばし・足、そのあと付属物 */
+  for (const k of order) {
     const names = g[k], [label, tags] = PICK[k] || [k, {}], num = n => n.match(/(\d+)$/)[1];
-    const one = names.length === 1;
-    if (!(k in st.pick) || (st.pick[k] && !names.includes(st.pick[k]))) st.pick[k] = one ? '' : names[0];
-    const opts = one ? [['', 'OFF'], [names[0], 'ON']] : names.map(n => [n, tags[num(n)] || num(n)]);
+    const must = MUST.includes(k), one = names.length === 1 && !must;
+    if (!(k in st.pick) || (st.pick[k] && !names.includes(st.pick[k])) || (must && !st.pick[k])) st.pick[k] = must ? names[0] : '';
+    const opts = one ? [['', 'OFF'], [names[0], 'ON']] : (must ? [] : [['', 'OFF']]).concat(names.map(n => [n, tags[num(n)] || num(n)]));
     const row = document.createElement('div'); row.className = 'row';
     row.innerHTML = `<label>${esc(label)}</label><span class="seg">${opts.map(([v, t]) => `<button data-k="${esc(v)}"${v === st.pick[k] ? ' class="on"' : ''}>${esc(t)}</button>`).join('')}</span>`;
     row.querySelectorAll('button').forEach(b => b.onclick = () => { st.pick[k] = b.dataset.k; drawPicks(); dirty = true; });

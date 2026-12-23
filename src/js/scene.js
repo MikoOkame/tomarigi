@@ -257,11 +257,11 @@ export function poseAt(segs, t, fade = .35) {
 /* ---- 目の表情：目の画像は 4×4 のマス（N の tex_bird_eye_01、2000px で一マス 500px）。目のメッシュは左上のマスを指している。
    cell 0〜15（左上から右へ、行ごと）に、絵をずらして切り替える ---- */
 /* ---- 部位の作り分け（12/23、N の v2：body_01〜04・crest_01・beak_01〜03・foot_01〜03）。名前が「部位_番号」のメッシュを
-   部位ごとにまとめ、二つ以上あれば一つだけ、一つなら出す・出さないを選ぶ。目（eye）・ぜんまい（key）は別扱いで、いつも出す ---- */
+   部位ごとにまとめる。目（eye）だけは別扱いで、いつも出す。ぜんまい（key）・花飾り・リボンなどの付属物も同じ形の名前で入れれば並ぶ ---- */
 export function partGroups() {
   const g = {};
   if (bird) bird.traverse(o => { const m = o.isMesh && o.name.match(/^([a-z]+)_(\d+)$/i);
-    if (m && !/^(eye|key)$/i.test(m[1])) (g[m[1].toLowerCase()] ||= new Set()).add(o.name); });
+    if (m && !/^eye$/i.test(m[1])) (g[m[1].toLowerCase()] ||= new Set()).add(o.name); });
   for (const k in g) g[k] = [...g[k]].sort();
   return g;
 }
