@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
-import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, partGroups, setPick, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird, rawSpan } from './scene.js';
+import { initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, partGroups, setPick, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, sun, hemi, bird } from './scene.js';
 import { applyLook, updatePaint } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
@@ -89,7 +89,7 @@ function drawAt(time, W, H) {
   else poseAt(segments(), time);
   { let c = st.eyes.base; for (const e of st.eyes.list.slice().sort((a, b) => a.at - b.at)) if (e.at <= time) c = e.cell; setEye(c); }
   placeCamera(st.cam, time, st.len);
-  if (st.look === 'water') { camera.updateMatrixWorld(); updatePaint(camera, sun, hemi); }
+  if (st.look === 'water') { camera.updateMatrixWorld(); updatePaint(camera, sun, hemi, W, H); }
   render(W, H);
 }
 function frame() {
@@ -187,7 +187,7 @@ sync.push(bindRange('bg_bright', () => st.bg.bright, v => { st.bg.bright = v; dr
 sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(st.bg, photo, aspectOf()); }));
 // 金属の時だけ、音写しと同じ ACES のトーンマッピング（画面全体にかかる）
 const lookTone = () => { renderer.toneMapping = st.look === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
-sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer, rawSpan); lookTone(); }));
+sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer); lookTone(); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
 const perchRows = k => { document.querySelectorAll('.modelOnly').forEach(e => e.hidden = k !== 'model'); };
 sync.push(seg('perchKind', () => st.perch.kind || 'plinth', k => { st.perch.kind = k; perchRows(k); rebuildPerch(); }));
@@ -222,7 +222,7 @@ $('fbx').onchange = async () => {
   $('birdSt').textContent = '読み込み中…';
   try {
     const r = await loadBird(f, imgs);
-    rebuildPerch(); applyLook(bird, st.look, renderer, rawSpan); lookTone();   // (とまり木のモデルは鳥と同じ倍率なので、鳥が変わったら作り直す)
+    rebuildPerch(); applyLook(bird, st.look, renderer); lookTone();   // (とまり木のモデルは鳥と同じ倍率なので、鳥が変わったら作り直す)
     drawPicks();
     fitParts(r.clips);
     fillClipLists(); drawParts(); drawMoves();
@@ -468,7 +468,7 @@ $('loadSet').onchange = async () => {
     for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
     if (o.light && typeof o.light === 'object') Object.assign(st.light, o.light);
     for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look']) if (o[k] != null) st[k] = o[k];
-    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer, rawSpan); lookTone(); if (o.pick) st.pick = o.pick; drawPicks();
+    $('l_color').value = st.light.color; $('l_shadow').value = st.light.shadow; applyLook(bird, st.look, renderer); lookTone(); if (o.pick) st.pick = o.pick; drawPicks();
     for (const k of ['parts', 'moves', 'voices']) if (Array.isArray(o[k])) st[k] = o[k];
     if (clips.length) fitParts(clips.map(c => ({ name: c.name, dur: c.duration })));
     $('tx_name').value = st.text.name; $('tx_credit').value = st.text.credit; $('tx_show').checked = st.text.show;
