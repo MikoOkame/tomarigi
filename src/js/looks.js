@@ -96,6 +96,38 @@ function waterMat(orig) {
   m.customProgramCacheKey = () => 'tomarigiWater';
   return m;
 }
+/* ---- とまり木（木・開いたモデル）の水彩：羽結びの景色の水彩（PAINT_NOISE・PAINT_BG_GLSL・paintBgMat）からそのまま。
+   模様は世界の上から当てるので、とまり木の世界（鳥の高さ 1）を羽結びの大きさ（m）に直す：羽結びの鳥は高さ約 0.9 m ---- */
+const PAINT_NOISE = (()=>{
+  const N = 256, d = new Uint8Array(N*N*4);
+  const hash = (x, y, s)=>{ let h = (x*374761393 + y*668265263 + s*1442695041) | 0; h = (h ^ (h >>> 13))*1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0)/4294967296; };
+  const vnoise = (u, v, f, s)=>{ const x = u*f, y = v*f, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, sx = fx*fx*(3 - 2*fx), sy = fy*fy*(3 - 2*fy);
+    const h = (a, b)=>hash(((a % f) + f) % f, ((b % f) + f) % f, s);   // (wraps: the texture tiles)
+    return (h(ix, iy)*(1 - sx) + h(ix + 1, iy)*sx)*(1 - sy) + (h(ix, iy + 1)*(1 - sx) + h(ix + 1, iy + 1)*sx)*sy; };
+  const fbm = (u, v, f, s)=>(vnoise(u, v, f, s)*.5 + vnoise(u, v, f*2, s + 7)*.25 + vnoise(u, v, f*4, s + 13)*.125)/.875;
+  for(let y=0;y<N;y++) for(let x=0;x<N;x++){ const u = x/N, v = y/N, o = (y*N + x)*4;
+    d[o] = 255*fbm(u, v, 4, 1); d[o+1] = 255*fbm(u, v, 16, 2); d[o+2] = 255*vnoise(u, v, 64, 3); d[o+3] = 255*fbm(u, v, 3, 4); }
+  const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+})();
+const PAINT_BG_GLSL = `uniform sampler2D uPaintNoise; varying vec3 vPaintW;
+vec3 paintBg(vec3 c, vec3 n, vec3 v, vec3 w, float rimK){
+  vec2 uv = vec2(w.x + w.y*.35, w.z - w.y*.25)/45.;                // (one tile 45 m: blooms of ~11 m)
+  vec4 a = texture2D(uPaintNoise, uv), b = texture2D(uPaintNoise, uv*2.2 + .37), t = texture2D(uPaintNoise, uv*8. + .61);
+  return paintCore(c, n, v, a.r, a.g, smoothstep(.42, .7, b.r), a.a, a.b, t.b, rimK, vec4(.64, .72, .62, .12), vec4(.2, .1, .18, .28));   // (the land: its own colour more, gentler washes, little dry brush: its paper showing through read as snow)
+}`;
+const PERCH_M = .9;
+function waterBgMat(orig) {
+  const m = orig.clone();
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uWater = waterU; sh.uniforms.uWaterPx = waterPx; sh.uniforms.uPaintNoise = { value: PAINT_NOISE }; Object.assign(sh.uniforms, paintU);
+    sh.vertexShader = 'varying vec3 vPaintW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n  vPaintW = (modelMatrix*vec4(transformed, 1.)).xyz*${PERCH_M};`);
+    sh.fragmentShader = PAINT_GLSL + '\n' + PAINT_BG_GLSL + '\n' + sh.fragmentShader.replace('#include <opaque_fragment>',
+      `if(uWater > .001){ ${PAINT_N} outgoingLight = mix(outgoingLight, paintBg(diffuseColor.rgb, pN, normalize(vViewPosition), vPaintW, .15) + totalEmissiveRadiance, uWater); }\n#include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'tomarigiWaterBg';
+  return m;
+}
 // 水彩の光：羽結びと同じ式（太陽の向きを目から見た向きにして、左上前からの光と半々。明るさは空と太陽から、色は 35% だけ）
 const _d = new THREE.Vector3();
 // 明るさは、初めの光で 1（羽結びの図鑑と同じ）になるようにそろえる。つまみで動かした分はそこから変わる
@@ -160,26 +192,39 @@ function seamMask(mat) {
       '#include <roughnessmap_fragment>\n  roughnessFactor = mix(1.0, roughnessFactor, texture2D(metalnessMap, vMetalnessMapUv).b);'); };
   } catch (e) { console.warn('seam mask', e); }
 }
-const metalMat = (o, renderer) => {
+// seam：継ぎ目（絵の暗い線）を金属から外す。鳥だけ（とまり木でやると、暗い樹皮が全部外れて黒くなる）
+const metalMat = (o, renderer, seam) => {
   metalParts(renderer);
   const m = new THREE.MeshStandardMaterial({ map: o.map, metalness: 0.75, roughness: 1, roughnessMap: roughTex, envMap: env, envMapIntensity: 1.2, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
-  if (o.map) seamMask(m);
+  if (o.map && seam) seamMask(m);
   return m;
 };
 
-// 鳥に見た目をかける。目（名前に eye）はいつも元のまま
+// 元の材質ごとに、見た目を変えた材質を一度だけ作る（木は葉のメッシュが何枚も同じ材質を使う）
+const made = new WeakMap();
+function lookOf(m, key, mk) {
+  let k = made.get(m); if (!k) made.set(m, k = {});
+  return k[key] ||= mk(m);
+}
+// 見た目をかける。tone：画面のトーンマッピング（金属の ACES）を受けるか
+function dress(obj, kind, renderer, { water, seam, keep, tone }) {
+  obj.traverse(o => {
+    if (!o.isMesh) return;
+    const u = o.userData;
+    if (!u.orig) u.orig = o.material;
+    const mk = kind === 'water' ? water : kind === 'toon' ? toonMat : m => metalMat(m, renderer, seam);
+    const f = (keep && keep(o)) || kind === 'normal' ? m => m : m => lookOf(m, kind, mk);
+    o.material = Array.isArray(u.orig) ? u.orig.map(f) : f(u.orig);
+    for (const m of [].concat(o.material)) m.toneMapped = tone;
+  });
+}
+// 鳥：目（名前に eye）はいつも元のまま
 export function applyLook(bird, kind, renderer) {
   if (!bird) return;
   waterS.value = waterScale(bird);
-  bird.traverse(o => {
-    if (!o.isMesh) return;
-    const u = o.userData;
-    if (!u.orig) { u.orig = o.material; u.looks = {}; }
-    if (/eye/i.test(o.name) || kind === 'normal') { o.material = u.orig; return; }
-    if (!u.looks[kind]) {
-      const mk = kind === 'water' ? waterMat : kind === 'toon' ? toonMat : m => metalMat(m, renderer);
-      u.looks[kind] = Array.isArray(u.orig) ? u.orig.map(mk) : mk(u.orig);
-    }
-    o.material = u.looks[kind];
-  });
+  dress(bird, kind, renderer, { water: waterMat, seam: true, keep: o => /eye/i.test(o.name), tone: kind === 'metal' });
+}
+// とまり木（木・開いたモデル）。鳥が金属の時は、通常のとまり木にも ACES がかかる（前からの見え方）
+export function applyPerchLook(perch, kind, renderer, birdKind) {
+  dress(perch, kind, renderer, { water: waterBgMat, seam: false, tone: kind === 'metal' || (kind === 'normal' && birdKind === 'metal') });
 }
