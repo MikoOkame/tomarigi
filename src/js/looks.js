@@ -2,10 +2,23 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-/* ---- 水彩：羽結び（hanemusubi-dev の src/HaneMusubi_dev.html、PAINT_GLSL・PAINT_N・glowBird）からそのまま。羽結び側を変えたら、ここも合わせる ---- */
+/* ---- 水彩：羽結び（hanemusubi-dev の src/HaneMusubi_dev.html、PAINT_GLSL・PAINT_N・glowBird）からそのまま。足したのは uWaterPx だけ。羽結び側を変えたら、ここも合わせる ---- */
 export const paintU = { uPaintSun: { value: new THREE.Vector3(0, 1, 0) }, uPaintLight: { value: new THREE.Vector3(1, 1, 1) }, uPaintDeep: { value: .42 } };
-const waterU = { value: 1 }, waterS = { value: 1 };
-const PAINT_GLSL = `uniform float uWater, uPaintDeep; uniform vec3 uPaintSun, uPaintLight;
+const waterU = { value: 1 }, waterS = { value: 1 }, waterPx = { value: 1 };
+/* 模様の大きさ：頂点は FBX の数字のまま（cm）なので、縮めた後の大きさでなく頂点の箱で割る。羽結びは 1 / 0.357（v1 の GLB、m）で、
+   これは体の前後の長さと同じ（12/24 に実際の値で確かめた）。体は body_番号 の一番若いもの、無ければ一番大きいメッシュ */
+function waterScale(bird) {
+  let body = null, big = 0;
+  const depth = o => { const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox.max.z - g.boundingBox.min.z; };
+  bird.traverse(o => {
+    if (!o.isMesh) return;
+    if (/^body_\d+$/i.test(o.name) && (!body || o.name < body.name)) body = o;
+    if (depth(o) > big) big = depth(o);
+  });
+  const d = body ? depth(body) : big;
+  return d > 0 ? 1 / d : 1;
+}
+const PAINT_GLSL = `uniform float uWater, uPaintDeep, uWaterPx; uniform vec3 uPaintSun, uPaintLight;
 float wHash(vec3 p){ p = fract(p*.3183099 + vec3(.1, .2, .3)); p *= 17.; return fract(p.x*p.y*p.z*(p.x + p.y + p.z)); }
 float wNoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f);
   return mix(mix(mix(wHash(i), wHash(i + vec3(1., 0., 0.)), f.x), mix(wHash(i + vec3(0., 1., 0.)), wHash(i + vec3(1., 1., 0.)), f.x), f.y),
@@ -60,7 +73,7 @@ float wZoomF(vec3 p, float f, float z){
   return (m - .5)/sqrt(a*a + (1. - a)*(1. - a)) + .5;
 }
 vec3 paintIt(vec3 c, vec3 n, vec3 v, vec3 p, float rimK){
-  float fw = max(length(dFdx(p)), length(dFdy(p))), z = max(1., 1./(85.*max(fw, 1e-6)));
+  float fw = max(length(dFdx(p)), length(dFdy(p)))*uWaterPx, z = max(1., 1./(85.*max(fw, 1e-6)));
   return paintCore(c, n, v, wFbm(p*1.1 + vec3(1.7, .3, .9)), wZoomF(p, 5.5, z), smoothstep(.42, .7, wFbm(p*2.4 + 4.1)), wFbm(p*.8 + vec3(5.3, 2.1, .7)),
     wZoomN(p, 26., z), wZoomN(p, 60., z), rimK, vec4(uPaintDeep, .95, .22, .38), vec4(.42, .3, .75, .6));
 }`;
@@ -75,7 +88,7 @@ const PAINT_OUT = (p, rimK) => `if(uWater > .001){ ${PAINT_N} outgoingLight = mi
 function waterMat(orig) {
   const m = orig.clone();
   m.onBeforeCompile = sh => {
-    sh.uniforms.uWater = waterU; sh.uniforms.uWaterS = waterS; Object.assign(sh.uniforms, paintU);
+    sh.uniforms.uWater = waterU; sh.uniforms.uWaterS = waterS; sh.uniforms.uWaterPx = waterPx; Object.assign(sh.uniforms, paintU);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWaterP;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWaterP = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWaterP; uniform float uWaterS;\n' + PAINT_GLSL)
       .replace('#include <opaque_fragment>', PAINT_OUT('vWaterP*uWaterS', '.8'));
@@ -85,12 +98,18 @@ function waterMat(orig) {
 }
 // 水彩の光：羽結びと同じ式（太陽の向きを目から見た向きにして、左上前からの光と半々。明るさは空と太陽から、色は 35% だけ）
 const _d = new THREE.Vector3();
-export function updatePaint(cam, sun, hemi) {
+// 明るさは、初めの光で 1（羽結びの図鑑と同じ）になるようにそろえる。つまみで動かした分はそこから変わる
+const LIGHT_K = 1 / .6875;
+// 細かい粒は画面の画素で大きさが決まるので、下見と書き出しで同じに見えるよう、羽結びを iPhone で描く幅（390 × 1.5）に直して計算する
+const PX_REF = 585;
+export function updatePaint(cam, sun, hemi, W, H) {
+  waterPx.value = Math.min(W, H) / PX_REF;
   _d.copy(sun.position).sub(sun.target.position).normalize().transformDirection(cam.matrixWorldInverse);
   paintU.uPaintSun.value.copy(_d).add(_d.set(-.45, .7, .55).normalize()).normalize();
   const L = paintU.uPaintLight.value;
   L.set(hemi.color.r, hemi.color.g, hemi.color.b).multiplyScalar(hemi.intensity * .3);
   L.add(_d.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(sun.intensity * .25));
+  L.multiplyScalar(LIGHT_K);
   const g = .3 * L.x + .59 * L.y + .11 * L.z; L.set(g + (L.x - g) * .35, g + (L.y - g) * .35, g + (L.z - g) * .35);
   L.set(Math.min(1.1, L.x), Math.min(1.1, L.y), Math.min(1.1, L.z));
 }
@@ -148,10 +167,10 @@ const metalMat = (o, renderer) => {
   return m;
 };
 
-// 鳥に見た目をかける。目（名前に eye）はいつも元のまま。span：鳥の元の大きさ（水彩の模様の細かさ）
-export function applyLook(bird, kind, renderer, span) {
+// 鳥に見た目をかける。目（名前に eye）はいつも元のまま
+export function applyLook(bird, kind, renderer) {
   if (!bird) return;
-  waterS.value = 1 / Math.max(1e-6, span || 1);
+  waterS.value = waterScale(bird);
   bird.traverse(o => {
     if (!o.isMesh) return;
     const u = o.userData;
