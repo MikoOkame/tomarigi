@@ -149,7 +149,18 @@ export function updatePaint(cam, sun, hemi, W, H) {
 /* ---- トゥーン：音綴りの鳥と同じ（MeshToonMaterial、3 段の階調 95・175・255、境目がぱっきり） ---- */
 const gradMap = new THREE.DataTexture(new Uint8Array([95, 95, 95, 255, 175, 175, 175, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
 gradMap.minFilter = gradMap.magFilter = THREE.NearestFilter; gradMap.generateMipmaps = false; gradMap.needsUpdate = true;
-const toonMat = o => new THREE.MeshToonMaterial({ map: o.map, color: o.color.clone(), gradientMap: gradMap, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
+// 反射光（二つ目の向きのある光。影を作る太陽がいつも先）は受けない：光ごとに段ができて、境目が三角に割れる
+const toonMat = o => {
+  const m = new THREE.MeshToonMaterial({ map: o.map, color: o.color.clone(), gradientMap: gradMap, transparent: o.transparent, alphaTest: o.alphaTest, side: o.side });
+  m.defines = { ...m.defines, CRISP_SHADOW: '' };   // 影のぼかしも受けない（体の陰が三角形ごとの段になる。輪郭はくっきりのまま）
+  m.onBeforeCompile = sh => {
+    const src = THREE.ShaderChunk.lights_fragment_begin, at = src.indexOf('getDirectionalLightInfo('), call = at < 0 ? -1 : src.indexOf('RE_Direct(', at), end = src.indexOf(';', call) + 1;
+    if (call < 0) { console.warn('トゥーンから反射光を外せない'); return; }
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', () => src.slice(0, call) + 'if ( UNROLLED_LOOP_INDEX == 0 ) { ' + src.slice(call, end) + ' }' + src.slice(end));
+  };
+  m.customProgramCacheKey = () => 'tomarigiToon';
+  return m;
+};
 
 /* ---- 金属：音写し（mikookame/otoutsushi）のメカバードと同じ（src/js/04_scene.js の roughTex・envMap、src/js/05_birds.js の makeBird・seamMask）。
    音写し側を変えたら、ここも合わせる。
