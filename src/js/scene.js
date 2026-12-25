@@ -3,6 +3,29 @@ import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { bakeClips } from './fbxcurves.js';
 
+/* ---- 影のぼかし：three の PCFSoftShadowMap はぼかしの幅（shadow.radius）を見ないので、幅がある時だけ、円の中を 48 か所読んで平均する。
+   0 の時は three のまま。読む場所をずらすと、傾いた面が自分の影で暗くなるので、面の傾きのぶん深さをずらして比べる ---- */
+{
+  const key = 'shadowmap_pars_fragment', a = 'if ( frustumTest ) {', src = THREE.ShaderChunk[key], at = src.indexOf(a);
+  if (at < 0) console.warn('影のぼかしを入れる所が見つからない');
+  else THREE.ShaderChunk[key] = src.slice(0, at) + `#ifndef CRISP_SHADOW
+		vec3 sdx = dFdx( shadowCoord.xyz ), sdy = dFdy( shadowCoord.xyz );
+		if ( frustumTest && shadowRadius > .5 ) {
+			float det = sdx.x * sdy.y - sdx.y * sdy.x;
+			vec2 slope = abs( det ) > 1e-12 ? vec2( sdy.y * sdx.z - sdx.y * sdy.z, sdx.x * sdy.z - sdy.x * sdx.z ) / det : vec2( 0. );
+			slope = clamp( slope, -1., 1. );
+			float turn = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( .06711056, .00583715 ) ) ) ), sum = 0.;
+			for ( int i = 0; i < 48; i ++ ) {
+				float r = sqrt( ( float( i ) + .5 ) / 48. ), th = float( i ) * 2.3999632 + turn;
+				vec2 off = vec2( cos( th ), sin( th ) ) * r * shadowRadius / shadowMapSize;
+				sum += texture2DCompare( shadowMap, shadowCoord.xy + off, shadowCoord.z + dot( slope, off ) );
+			}
+			shadow = sum / 48.;
+		} else
+		#endif
+		` + src.slice(at);   // CRISP_SHADOW：ぼかさない材質（トゥーン）が立てる
+}
+
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(30, 9 / 16, .02, 200);
 export let renderer = null;
@@ -13,7 +36,11 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .02;
 Object.assign(sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: .1, far: 20 });
-scene.add(hemi, sun, sun.target);
+const bounce = new THREE.DirectionalLight(0xffffff, 0);   // 反射光：太陽の反対の、少し下から。影は作らない
+scene.add(hemi, sun, sun.target, bounce, bounce.target);
+// 水彩の明るさは、影の濃さ・反射光で変えない（濃淡を自分で塗るため）。つまみの元の値を渡す
+export const paintSun = { position: sun.position, target: sun.target, color: new THREE.Color(), intensity: 1 };
+export const paintHemi = { color: new THREE.Color(), intensity: 1.1 };
 
 export function initRenderer(canvas) {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -24,13 +51,27 @@ export function initRenderer(canvas) {
 }
 
 /* ---- 光：太陽の色・強さ・向き（横の角度と高さ）、影の色（影の所を照らす空の光の色。影はこの色に沈む） ---- */
-export { sun, hemi };
+const _c = new THREE.Color();
+const BLUR_MAX = .15;   // 影のぼかし 100% の幅（鳥の高さ 1 に対して）
 export function setLight(L) {
-  sun.color.set(L.color); sun.intensity = L.power;
+  paintSun.color.set(L.color); paintSun.intensity = L.power; paintHemi.color.set(L.shadow);
+  // 影の濃さ d：太陽の光のうち 1 - d を、影の中にも届く光に回す（回した分は太陽から引くので、日なたの明るさと色は変わらない）。1 で前と同じ。
+  // 回す光は影の色に寄せる（太陽の色のままだと、影が灰色になって「影の色」が効かない）。d が 0 に近いほど太陽の色に戻し、0 で陰影が消える
+  const d = L.depth ?? 1, lum = c => .3 * c.r + .59 * c.g + .11 * c.b;
+  sun.intensity = 1; sun.color.copy(paintSun.color).multiplyScalar(L.power);
+  const k = lum(sun.color) / Math.max(1e-4, lum(paintHemi.color));
+  for (const ch of ['r', 'g', 'b']) {
+    _c[ch] = Math.min(sun.color[ch], (1 - d) * (d * paintHemi.color[ch] * k + (1 - d) * sun.color[ch]));
+    sun.color[ch] -= _c[ch];
+  }
   const a = L.yaw * Math.PI / 180, e = L.pitch * Math.PI / 180;
   sun.position.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(6).add(focus);
   sun.target.position.copy(focus);
-  hemi.color.set(L.shadow); hemi.groundColor.set(L.shadow).multiplyScalar(.8); hemi.intensity = 1.1;
+  hemi.intensity = 1; hemi.color.copy(paintHemi.color).multiplyScalar(paintHemi.intensity).add(_c);
+  hemi.groundColor.copy(hemi.color).multiplyScalar(.8);
+  sun.shadow.radius = (L.blur || 0) * BLUR_MAX / (sun.shadow.camera.right - sun.shadow.camera.left) * sun.shadow.mapSize.x;
+  bounce.color.set(L.bounceColor || '#ffffff'); bounce.intensity = L.bounce || 0;
+  bounce.position.set(-Math.sin(a), -.35, -Math.cos(a)).multiplyScalar(6).add(focus); bounce.target.position.copy(focus);
 }
 
 /* ---- 背景：色・上下のグラデーション・写真（ぼかし・明るさ）。2D の絵を作って scene.background に ---- */
