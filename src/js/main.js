@@ -406,20 +406,48 @@ $('photo').onchange = async () => {
 /* ---- 書き出し ---- */
 let cancelled = false;
 $('cancel').onclick = () => { cancelled = true; };
+const fileBase = () => (st.text.name || 'tomarigi').replace(/[\\/:*?"<>|\s]+/g, '_');
+// 書き出しの大きさで描く用意。draw(time) は文字まで重ねた絵（canvas）を返す。back() で下見の大きさに戻す
+function openComp() {
+  const [W, H] = ASPECTS[st.aspect], comp = document.createElement('canvas'), tc = document.createElement('canvas');
+  comp.width = tc.width = W; comp.height = tc.height = H;
+  const cg = comp.getContext('2d'), prevRatio = renderer.getPixelRatio(), prevW = gl.width, prevH = gl.height;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false); drawBackground(st.bg, photo, W / H);
+  drawText(tc.getContext('2d'), W, H);
+  return { W, H, comp,
+    draw: time => { drawAt(time, W, H); cg.drawImage(gl, 0, 0, W, H); cg.drawImage(tc, 0, 0); return comp; },
+    back: () => { renderer.setPixelRatio(prevRatio); renderer.setSize(prevW / prevRatio, prevH / prevRatio, false); layout(); } };
+}
+// 出来たファイルの保存と共有（iPhone・iPad は共有から写真に入れられる）
+function offer(blob, file) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file; a.textContent = file + ' を保存'; $('dl').appendChild(a);
+  const fobj = new File([blob], file, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [fobj] })) { const b = document.createElement('button'); b.textContent = '共有'; b.onclick = () => navigator.share({ files: [fobj] }).catch(() => {}); $('dl').appendChild(b); }
+}
+// 今の場面を PNG に：下見に出ている姿勢のまま（素材を見ている間なら、その姿勢）
+$('still').onclick = async () => {
+  if (playing) stopPlay();
+  $('dl').innerHTML = ''; $('still').disabled = $('export').disabled = true;
+  let c = null;
+  try {
+    c = openComp(); c.draw(t);
+    const blob = await new Promise(r => c.comp.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('画像を作れない');
+    $('outSt').textContent = `PNG　${c.W}×${c.H}　${(blob.size / 1e6).toFixed(1)}MB`;
+    offer(blob, `${fileBase()}_${t.toFixed(1)}s.png`);
+  } catch (e) { console.error(e); $('outSt').textContent = '書き出せなかった：' + (e.message || e); }
+  if (c) c.back();
+  $('still').disabled = $('export').disabled = false;
+};
 $('export').onclick = async () => {
   if (playing) stopPlay(); stopPeek();
   const [W, H] = ASPECTS[st.aspect];
-  const name = (st.text.name || 'tomarigi').replace(/[\\/:*?"<>|\s]+/g, '_');
+  const name = fileBase();
   $('dl').innerHTML = ''; cancelled = false;
-  $('export').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
+  $('export').disabled = $('still').disabled = true; $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
   const audio = await mixedAudio();
   const codecs = await pickCodecs(W, H, FPS);
-  const comp = document.createElement('canvas'); comp.width = W; comp.height = H;
-  const cg = comp.getContext('2d'), tc = document.createElement('canvas'); tc.width = W; tc.height = H;
-  const prevRatio = renderer.getPixelRatio(), prevW = gl.width, prevH = gl.height;
-  renderer.setPixelRatio(1); renderer.setSize(W, H, false); drawBackground(st.bg, photo, W / H);
-  drawText(tc.getContext('2d'), W, H);
-  const drawFrame = (i, time) => { drawAt(time, W, H); cg.drawImage(gl, 0, 0, W, H); cg.drawImage(tc, 0, 0); return comp; };
+  const { comp, draw, back } = openComp(), drawFrame = (i, time) => draw(time);
   let blob = null, kind = '';
   try {
     if (codecs.video) {
@@ -435,14 +463,12 @@ $('export').onclick = async () => {
       blob = await recordRealtime(type, comp, drawFrame, audio);
     }
   } catch (e) { console.error(e); $('outSt').textContent = '書き出せなかった：' + (e.message || e); }
-  renderer.setPixelRatio(prevRatio); renderer.setSize(prevW / prevRatio, prevH / prevRatio, false); layout();
-  $('export').disabled = false; $('cancel').hidden = true; $('prog').hidden = true;
+  back();
+  $('export').disabled = $('still').disabled = false; $('cancel').hidden = true; $('prog').hidden = true;
   if (!blob) { if (cancelled) $('outSt').textContent = 'やめた'; return; }
-  const ext = blob.type.includes('webm') ? 'webm' : 'mp4', file = `${name}.${ext}`, url = URL.createObjectURL(blob);
+  const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
   $('outSt').textContent = `${kind}　${(blob.size / 1e6).toFixed(1)}MB` + (codecs.audio && codecs.audio.name === 'opus' ? '　音は Opus（SNS によっては受け付けない）' : '');
-  const a = document.createElement('a'); a.href = url; a.download = file; a.textContent = file + ' を保存'; $('dl').appendChild(a);
-  const fobj = new File([blob], file, { type: blob.type });
-  if (navigator.canShare && navigator.canShare({ files: [fobj] })) { const b = document.createElement('button'); b.textContent = '共有'; b.onclick = () => navigator.share({ files: [fobj] }).catch(() => {}); $('dl').appendChild(b); }
+  offer(blob, `${name}.${ext}`);
   window.__lastExport = { size: blob.size, type: blob.type, kind };
 };
 // 録画：実時間で描きながら、絵と音を MediaRecorder に
