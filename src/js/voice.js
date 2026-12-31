@@ -1,11 +1,11 @@
 // 鳥の声：torinokoe（鳥の声ツール）の JSON を音にする。torinokoe の build() と同じ計算（線ごとに発振器 1 本、線どおりの音程、
-// 声ごとの波形・エンベロープ・濁り）。torinokoe の残響は入れない（この道具の「響き」を使う）。torinokoe 側を変えたら合わせる。
+// 声ごとの波形・エンベロープ・濁り・サブハーモニクス）。torinokoe の残響は入れない（この道具の「響き」を使う）。torinokoe 側を変えたら合わせる。
 
 const ss = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 function mkVoice() {
   return { wv: 'sine', hb: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], hm: 20, E: { at: 6, dc: 80, su: 100, rl: 30 }, vol: 100, mute: false,
-    ru: 0, rr: 180, ji: 0, nz: 0, db: 0 };
+    ru: 0, rr: 180, ji: 0, nz: 0, db: 0, sh: 0 };
 }
 function fill(t, q) {
   if (q.wv) t.wv = q.wv;
@@ -14,7 +14,7 @@ function fill(t, q) {
   const E = q.E || q.env; if (E) Object.assign(t.E, E);
   if (isFinite(q.vol)) t.vol = +q.vol;
   t.mute = !!q.mute;
-  for (const k of ['ru', 'rr', 'ji', 'nz', 'db']) if (isFinite(q[k])) t[k] = +q[k];
+  for (const k of ['ru', 'rr', 'ji', 'nz', 'db', 'sh']) if (isFinite(q[k])) t[k] = +q[k];
 }
 function coef(o) {
   const re = new Float32Array(32), im = new Float32Array(32);
@@ -90,12 +90,22 @@ export async function renderVoiceJson(src, sr = 48000) {
     osc.setPeriodicWave(pwOf(vn)); osc.frequency.setValueCurveAtTime(fc, t0, dur);
     g.gain.value = 0; g.gain.setValueCurveAtTime(ga, t0, dur);
     const ru = (vo.ru || 0) / 100, ji = vo.ji || 0, nz = (vo.nz || 0) / 100, db = vo.db || 0;
-    if (ji > 0) osc.detune.setValueCurveAtTime(jit(dur, ji, 1), t0, dur);
+    // サブハーモニクス（torinokoe の Sub、12/31）：振動を一回ごとに強・弱と揺らす。速さは線の音程のちょうど半分（同じ曲線・同じ震え）。0 なら何も挟まない
+    const sm = (vo.sh || 0) / 50, sub = (x, det) => {
+      if (!(sm > 0)) return x;
+      const h = oc.createOscillator(), hg = oc.createGain(), am = oc.createGain(), k = 1 / Math.sqrt(1 + sm * sm / 2);
+      h.frequency.setValueCurveAtTime(fc.map(f => f / 2), t0, dur); if (det) h.detune.setValueCurveAtTime(det, t0, dur);
+      am.gain.value = k; hg.gain.value = sm * k;
+      h.connect(hg).connect(am.gain); x.connect(am); h.start(t0); h.stop(t0 + dur + .01);
+      return am;
+    };
+    const j1 = ji > 0 ? jit(dur, ji, 1) : null;
+    if (j1) osc.detune.setValueCurveAtTime(j1, t0, dur);
     if (db > 0) {
       const o2 = oc.createOscillator(), h = oc.createGain();
       o2.setPeriodicWave(pwOf(vn)); o2.frequency.setValueCurveAtTime(fc, t0, dur);
-      o2.detune.setValueCurveAtTime(jit(dur, ji, 2).map(x => x + db), t0, dur);
-      h.gain.value = .5; o2.connect(h).connect(g); o2.start(t0); o2.stop(t0 + dur + .01);
+      const j2 = jit(dur, ji, 2).map(x => x + db); o2.detune.setValueCurveAtTime(j2, t0, dur);
+      h.gain.value = .5; sub(o2, j2).connect(h).connect(g); o2.start(t0); o2.stop(t0 + dur + .01);
     }
     let out = g;
     if (ru > 0) {
@@ -104,7 +114,7 @@ export async function renderVoiceJson(src, sr = 48000) {
       lf.connect(lg).connect(am.gain); g.connect(am); out = am; lf.start(t0); lf.stop(t0 + dur + .01);
     }
     out.connect(bus);
-    if (db > 0) { const h = oc.createGain(); h.gain.value = .5; osc.connect(h).connect(g); } else osc.connect(g);
+    if (db > 0) { const h = oc.createGain(); h.gain.value = .5; sub(osc, j1).connect(h).connect(g); } else sub(osc, j1).connect(g);
     osc.start(t0); osc.stop(t0 + dur + .01);
     if (nz > 0) {
       const n = oc.createBufferSource(), bp = oc.createBiquadFilter(), ng = oc.createGain();

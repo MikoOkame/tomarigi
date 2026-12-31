@@ -66,7 +66,7 @@
 - 姿勢は時刻から決める（前のコマに頼らない）。書き出しでコマを飛ばしても、下見と同じ姿勢になる。
 
 ## 7. 声
-- torinokoe の JSON は `voice.js` の `renderVoiceJson()` で音にする。torinokoe の `build()` と同じ計算（線ごとの発振・倍音・音程の曲線・包絡、粗さ ru・rr・ji・nz・db）。**torinokoe 側を変えたら、ここも合わせる**（羽結びの `recPrime` も同じ）。
+- torinokoe の JSON は `voice.js` の `renderVoiceJson()` で音にする。torinokoe の `build()` と同じ計算（線ごとの発振・倍音・音程の曲線・包絡、粗さ ru・rr・ji・nz・db、サブハーモニクス sh（12/31））。**torinokoe 側を変えたら、ここも合わせる**（羽結びの `recPrime` も同じ）。
 - 置いた声（何秒に・大きさ）を OfflineAudioContext で一本にまとめる。響き（短い残響）を足せる。
 - 音量：全体を 0.7 倍（一羽 100% で山が −4dB ほど）、終わりの 0.3 秒で絞る。重なって山が 0.85 を超えたら 0.85 に下げる。AAC・Opus にした時に山が割れない余り。
 
