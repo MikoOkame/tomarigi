@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 // とまり木：設定・下見・動きと声の並べ方・書き出しの段取り・設定の保存
 import { perch, initRenderer, renderer, camera, setLight, drawBackground, buildPerch, seatBird, loadBird, loadPerch, hasPerchModel, treeReady, partGroups, setPick, poseAt, placeCamera, render, clips, birdRoot, focus, poseClip, setEye, paintSun, paintHemi, bird } from './scene.js';
-import { applyLook, applyPerchLook, updatePaint } from './looks.js';
+import { applyLook, applyPerchLook, updatePaint, setWaterAmt } from './looks.js';
 import { renderVoiceJson, decodeAudioFile, mixVoices } from './voice.js';
 import { pickCodecs, encodeMp4, pickRecorderType } from './export.js';
 
@@ -14,10 +14,11 @@ const FPS = 30;
 const st = {
   v: 2,
   bird: { yaw: 0, lift: 0 },
-  perch: { kind: 'plinth', look: 'normal' },   // plinth 台座・tree N の木・model 開いた FBX・none 無し。look は木とモデルの見た目（鳥と同じ 4 つ）
+  perch: { kind: 'plinth', look: 'normal', water: 1 },   // plinth 台座・tree N の木・model 開いた FBX・none 無し。look は木とモデルの見た目（鳥と同じ 4 つ）
   bg: { kind: 'grad', c1: '#dfe8ee', c2: '#f4efe2', blur: 1, bright: 1 },
   light: { color: '#fff1e0', shadow: '#a9b2c8', power: 2.4, yaw: -45, pitch: 40, depth: .6, blur: .3, bounce: .3, bounceColor: '#ffe9d0' },   // depth 影の濃さ・blur 影のぼかし・bounce 反射光
   pick: {},                        // 部位の作り分け：{body: 'body_01', crest: '', beak: 'beak_01', foot: 'foot_01'}（'' は出さない）
+  water: 1,                        // 鳥の水彩の強さ（とまり木は perch.water）
   look: 'normal',                  // 見た目：normal・water・toon・metal
   cam: { yaw: 35, pitch: 8, dist: 5.6, orbit: 0 },
   aspect: '9:16', len: 12,
@@ -89,7 +90,7 @@ function drawAt(time, W, H) {
   else poseAt(segments(), time);
   { let c = st.eyes.base; for (const e of st.eyes.list.slice().sort((a, b) => a.at - b.at)) if (e.at <= time) c = e.cell; setEye(c); }
   placeCamera(st.cam, time, st.len);
-  if (st.look === 'water' || perchLook() === 'water') { camera.updateMatrixWorld(); updatePaint(camera, paintSun, paintHemi, W, H); }
+  if (st.look === 'water' || perchLook() === 'water') { camera.updateMatrixWorld(); updatePaint(camera, paintSun, paintHemi, W, H); setWaterAmt(st.water, st.perch.water); }
   render(W, H);
 }
 function frame() {
@@ -190,7 +191,11 @@ sync.push(seg('bgKind', () => st.bg.kind, k => { st.bg.kind = k; drawBackground(
 // 見た目の切り替えが効くとまり木（木・開いたモデル）の時だけ、その見た目。台座・無しは null
 function perchLook() { return st.perch.kind === 'tree' || st.perch.kind === 'model' ? st.perch.look || 'normal' : null; }
 // 金属がある時だけ、音写しと同じ ACES のトーンマッピング。金属でない側は材質ごとに外す（looks.js）
-const lookTone = () => { const k = perchLook(); if (k && perch.userData.exact) applyPerchLook(perch, k, renderer, st.look); renderer.toneMapping = st.look === 'metal' || k === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; };
+const lookTone = () => { const k = perchLook(); if (k && perch.userData.exact) applyPerchLook(perch, k, renderer, st.look); renderer.toneMapping = st.look === 'metal' || k === 'metal' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1; waterRows(); };
+// 水彩の強さは、水彩を選んでいる時だけ出す
+function waterRows() { $('waterRow').hidden = st.look !== 'water'; $('perchWaterRow').hidden = perchLook() !== 'water'; }
+sync.push(bindRange('b_water', () => st.water, v => { st.water = v; }, pc));
+sync.push(bindRange('p_water', () => st.perch.water, v => { st.perch.water = v; }, pc));
 sync.push(seg('look', () => st.look, k => { st.look = k; applyLook(bird, k, renderer); lookTone(); }));
 sync.push(seg('camPreset', () => Object.keys(CAM_PRESETS).find(k => ['yaw', 'pitch', 'dist'].every(q => CAM_PRESETS[k][q] === st.cam[q])) || '', k => { Object.assign(st.cam, CAM_PRESETS[k]); syncCam(); }));
 const perchRows = k => { document.querySelectorAll('.modelOnly').forEach(e => e.hidden = k !== 'model'); $('perchLookRow').hidden = k !== 'tree' && k !== 'model'; };
@@ -497,6 +502,7 @@ $('loadSet').onchange = async () => {
   try {
     const o = JSON.parse(await f.text());
     for (const k of ['bird', 'perch', 'bg', 'cam', 'text', 'eyes']) if (o[k]) Object.assign(st[k], o[k]);
+    st.water = o.water ?? 1; if (o.perch) st.perch.water = o.perch.water ?? 1;   // （強さが無かった頃の設定は 100%）
     if (o.perch && !o.perch.look) st.perch.look = 'normal';   // （見た目の切り替えが無かった頃の設定）
     if (o.light && typeof o.light === 'object') Object.assign(st.light, { depth: 1, blur: 0, bounce: 0 }, o.light);   // （影の濃さなどが無かった頃の設定は、前の光のまま）
     for (const k of ['aspect', 'len', 'singPart', 'reverb', 'look']) if (o[k] != null) st[k] = o[k];

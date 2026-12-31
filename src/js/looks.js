@@ -2,9 +2,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-/* ---- 水彩：羽結び（hanemusubi-dev の src/HaneMusubi_dev.html、PAINT_GLSL・PAINT_N・glowBird）からそのまま。足したのは uWaterPx だけ。羽結び側を変えたら、ここも合わせる ---- */
+/* ---- 水彩：羽結び（hanemusubi-dev の src/HaneMusubi_dev.html、PAINT_GLSL・PAINT_N・glowBird）からそのまま。足したのは uWaterPx と、強さの uPaintAmt だけ。羽結び側を変えたら、ここも合わせる ---- */
 export const paintU = { uPaintSun: { value: new THREE.Vector3(0, 1, 0) }, uPaintLight: { value: new THREE.Vector3(1, 1, 1) }, uPaintDeep: { value: .42 } };
 const waterU = { value: 1 }, waterS = { value: 1 }, waterPx = { value: 1 };
+// 水彩の強さ（0〜1）：鳥・とまり木
+const amtBird = { value: 1 }, amtPerch = { value: 1 };
+export function setWaterAmt(bird, perch) { amtBird.value = bird; amtPerch.value = perch; }
 /* 模様の大きさ：頂点は FBX の数字のまま（cm）なので、縮めた後の大きさでなく頂点の箱で割る。羽結びは 1 / 0.357（v1 の GLB、m）で、
    これは体の前後の長さと同じ（12/24 に実際の値で確かめた）。体は body_番号 の一番若いもの、無ければ一番大きいメッシュ */
 function waterScale(bird) {
@@ -18,7 +21,7 @@ function waterScale(bird) {
   const d = body ? depth(body) : big;
   return d > 0 ? 1 / d : 1;
 }
-const PAINT_GLSL = `uniform float uWater, uPaintDeep, uWaterPx; uniform vec3 uPaintSun, uPaintLight;
+const PAINT_GLSL = `uniform float uWater, uPaintDeep, uWaterPx, uPaintAmt; uniform vec3 uPaintSun, uPaintLight;
 float wHash(vec3 p){ p = fract(p*.3183099 + vec3(.1, .2, .3)); p *= 17.; return fract(p.x*p.y*p.z*(p.x + p.y + p.z)); }
 float wNoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f);
   return mix(mix(mix(wHash(i), wHash(i + vec3(1., 0., 0.)), f.x), mix(wHash(i + vec3(0., 1., 0.)), wHash(i + vec3(1., 1., 0.)), f.x), f.y),
@@ -52,6 +55,8 @@ vec3 paintCore(vec3 c, vec3 n, vec3 v, float bloom, float grain, float dry, floa
   dens += smoothstep(.35, .9, rim)*rimK;                           // gathered at the silhouette
   vec3 col = paper*pow(min(pig/paper, vec3(1.)), vec3(clamp(dens, 0., 1.9)));   // layers of paint on paper (never black all at once)
   col *= .94 + .1*tooth;                                           // the paper's own tooth
+  // 強さ：弱めるほど、絵の色に柔らかい陰だけを付けた塗りへ寄せる（光の向きは水彩と同じ。場面のライトは使わないので、値をほかのゲームへそのまま持っていける）。1 で羽結びと同じ
+  if(uPaintAmt < .999) col = mix(c*mix(vec3(.5, .52, .6), vec3(1.), smoothstep(.12, .78, dot(n, uPaintSun)*.5 + .5)), col, uPaintAmt);
   return col*uPaintLight;
 }
 // the birds: their noises worked out where they are on the body.
@@ -88,7 +93,7 @@ const PAINT_OUT = (p, rimK) => `if(uWater > .001){ ${PAINT_N} outgoingLight = mi
 function waterMat(orig) {
   const m = orig.clone();
   m.onBeforeCompile = sh => {
-    sh.uniforms.uWater = waterU; sh.uniforms.uWaterS = waterS; sh.uniforms.uWaterPx = waterPx; Object.assign(sh.uniforms, paintU);
+    sh.uniforms.uWater = waterU; sh.uniforms.uWaterS = waterS; sh.uniforms.uWaterPx = waterPx; sh.uniforms.uPaintAmt = amtBird; Object.assign(sh.uniforms, paintU);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWaterP;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWaterP = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWaterP; uniform float uWaterS;\n' + PAINT_GLSL)
       .replace('#include <opaque_fragment>', PAINT_OUT('vWaterP*uWaterS', '.8'));
@@ -120,7 +125,7 @@ const PERCH_M = .9;
 function waterBgMat(orig) {
   const m = orig.clone();
   m.onBeforeCompile = sh => {
-    sh.uniforms.uWater = waterU; sh.uniforms.uWaterPx = waterPx; sh.uniforms.uPaintNoise = { value: PAINT_NOISE }; Object.assign(sh.uniforms, paintU);
+    sh.uniforms.uWater = waterU; sh.uniforms.uWaterPx = waterPx; sh.uniforms.uPaintAmt = amtPerch; sh.uniforms.uPaintNoise = { value: PAINT_NOISE }; Object.assign(sh.uniforms, paintU);
     sh.vertexShader = 'varying vec3 vPaintW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n  vPaintW = (modelMatrix*vec4(transformed, 1.)).xyz*${PERCH_M};`);
     sh.fragmentShader = PAINT_GLSL + '\n' + PAINT_BG_GLSL + '\n' + sh.fragmentShader.replace('#include <opaque_fragment>',
       `if(uWater > .001){ ${PAINT_N} outgoingLight = mix(outgoingLight, paintBg(diffuseColor.rgb, pN, normalize(vViewPosition), vPaintW, .15) + totalEmissiveRadiance, uWater); }\n#include <opaque_fragment>`);
